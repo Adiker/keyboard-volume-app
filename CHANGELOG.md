@@ -8,6 +8,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 GitHub Release notes are generated from the matching section below (this file is
 the single source of truth).
 
+## [0.3.1] - 2026-11-29
+
+**Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
+[GitHub Release](https://github.com/Adiker/keyboard-volume-app/releases/tag/v0.3.1).
+Arch users who prefer rolling builds can keep using AUR
+`keyboard-volume-app-git`.
+
+### Fixed
+
+- Keep PipeWire volume control working when an unrelated node rejects a
+  property request, and report failed node writes correctly (#246).
+- Exclude the separate debug package from the Arch release asset (#214).
+- Improve the visibility of page contents in the documentation site (#240).
+
+### Changed
+
+- The project license is now GPL-3.0-or-later (#237).
+- The documentation is available as a bilingual Docsify site (#219).
+
+### Known limitations
+
+- KWin script allocation is not atomic; concurrent script loading can still
+  race the focus tracker's collision check (#206).
+- After an input device is disconnected and reconnected, restart the app; if
+  its `/dev/input/event*` path changed, select the device again.
+- On some Linux desktop setups, registering a keyboard can make a lock LED
+  disagree with the desktop's logical state. Toggling the affected lock key
+  twice can resynchronize it.
+
+Full changes: https://github.com/Adiker/keyboard-volume-app/compare/v0.3.0...v0.3.1
+
 ## [0.3.0] - 2026-11-11
 
 **Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
