@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 GitHub Release notes are generated from the matching section below (this file is
 the single source of truth).
 
-## [0.3.1] - 2026-11-28
+## [0.3.1] - 2026-11-29
 
 **Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
 [GitHub Release](https://github.com/Adiker/keyboard-volume-app/releases/tag/v0.3.1).
