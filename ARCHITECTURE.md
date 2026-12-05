@@ -406,6 +406,8 @@ Key repeat events (`ev.value == 2`) are handled alongside regular press events (
 - `findSiblingDevices(path)` — finds all nodes sharing the same `phys` prefix
 - `findHotkeyDevices(path, bindings)` — one capability scan using sysfs metadata (libevdev fallback if unavailable or malformed); devices with a configured binding are exclusive (grabbed + uinput mirror), while siblings and independent modifier-bearing keyboards are opened passively (read-only, no grab/uinput)
 
+Hot-plug rescans must exclude the event nodes of this process's existing uinput mirrors, obtained from `libevdev_uinput_get_devnode()`. Otherwise a mirror exposing a configured hotkey is discovered as a new physical device and can be grabbed and mirrored recursively.
+
 Startup prepares all mirrors and checks every `epoll` registration before any
 exclusive grab. The input loop then drains events that the desktop already
 received, leaving each physical node active for its mirror's 500 ms discovery
