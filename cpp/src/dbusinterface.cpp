@@ -29,6 +29,7 @@ QVariant hotkeyBindingVariant(const HotkeyBinding& binding)
 DbusInterface::DbusInterface(Config* config, VolumeController* volumeCtrl, QObject* parent)
     : QObject(parent), m_config(config), m_volumeCtrl(volumeCtrl)
 {
+    m_appCycleClock.start();
     m_activeApp = m_config->defaultProfile().primaryApp();
     m_volumeStep = m_config->volumeStep();
     m_progressEnabled = m_config->osd().progressEnabled;
@@ -147,8 +148,13 @@ void DbusInterface::setMuted(bool muted)
 
 void DbusInterface::setActiveApp(const QString& name)
 {
+    setActiveAppInternal(name, false);
+}
+
+void DbusInterface::setActiveAppInternal(const QString& name, bool allowSnapshotApp)
+{
     if (m_activeApp == name && !m_focusedAppActive) return;
-    if (!m_apps.contains(name) && !m_apps.isEmpty())
+    if (!allowSnapshotApp && !m_apps.contains(name) && !m_apps.isEmpty())
     {
         qDebug() << "[DbusInterface] unknown app:" << name;
         return;
@@ -272,6 +278,25 @@ void DbusInterface::RefreshApps()
     m_volumeCtrl->listApps(true);
 }
 
+QString DbusInterface::cycleActiveAppAt(int direction, qint64 nowMs)
+{
+    QString next = m_appCycler.step(m_apps, m_activeApp, direction, nowMs);
+    if (next.isEmpty()) return {};
+    setActiveAppInternal(next, true);
+    if (m_volumeCtrl) m_volumeCtrl->queryVolume(next);
+    return next;
+}
+
+void DbusInterface::NextActiveApp()
+{
+    (void)cycleActiveAppAt(+1, m_appCycleClock.elapsed());
+}
+
+void DbusInterface::PreviousActiveApp()
+{
+    (void)cycleActiveAppAt(-1, m_appCycleClock.elapsed());
+}
+
 void DbusInterface::setMprisClient(MprisClient* client)
 {
     m_mpris = client;
@@ -320,6 +345,8 @@ QVariantList DbusInterface::buildProfilesProp() const
         hk[QStringLiteral("volume_down")] = hotkeyBindingVariant(p.hotkeys.volumeDown);
         hk[QStringLiteral("mute")] = hotkeyBindingVariant(p.hotkeys.mute);
         hk[QStringLiteral("show")] = hotkeyBindingVariant(p.hotkeys.show);
+        hk[QStringLiteral("next_app")] = hotkeyBindingVariant(p.hotkeys.nextApp);
+        hk[QStringLiteral("prev_app")] = hotkeyBindingVariant(p.hotkeys.prevApp);
 
         QVariantMap ducking;
         ducking[QStringLiteral("enabled")] = p.ducking.enabled;
