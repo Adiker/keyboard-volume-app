@@ -65,6 +65,10 @@ Poniższy przykład przedstawia kompletny bieżący schemat. Brakujące pola są
     "media_keys_osd_mode": "off",
     "show_media_keys_osd": false,
     "osd_scale": 1.0,
+    "anchor": "custom",
+    "margin_x": 20,
+    "margin_y": 20,
+    "custom_css_path": "",
     "position_controls_enabled": false,
     "position_arrows_enabled": false,
     "position_drag_enabled": false,
@@ -215,6 +219,13 @@ zmienia binarkę sterowania, a pusty target zachowuje oryginał.
 cztery tablice `extra_*` i `remove_*`.
 
 ## Pola postępu OSD i położenia
+
+`anchor` wybiera współrzędne `custom` albo jedną z pozycji: `top-left`,
+`top-center`, `top-right`, `center-left`, `center`, `center-right`,
+`bottom-left`, `bottom-center`, `bottom-right`. `margin_x` i `margin_y` określają
+odstępy w pikselach. `custom_css_path` może wskazywać arkusz stylów Qt (do
+256 KiB); na przykład `QLabel#name_label { color: #ff0000; }` zmienia kolor
+nazwy aplikacji. Pusta lub nieczytelna ścieżka przywraca wbudowany wygląd.
 
 `progress_enabled` włącza wiersz postępu, `progress_interactive` steruje
 seekowaniem myszą, a `progress_poll_ms` jest ograniczane do 200–2000 ms.
