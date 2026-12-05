@@ -464,6 +464,5 @@ add_executable(kwin_tracker_live EXCLUDE_FROM_ALL
     ../src/windowtracker.cpp
     ../src/windowtracker_ipc.cpp
 )
-set_target_properties(kwin_tracker_live PROPERTIES EXPORT_COMPILE_COMMANDS OFF)
 target_include_directories(kwin_tracker_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_link_libraries(kwin_tracker_live PRIVATE Qt6::Core Qt6::DBus PkgConfig::XCB)
