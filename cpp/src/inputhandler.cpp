@@ -735,6 +735,11 @@ InputHandler::InputHandler(QObject* parent) : QThread(parent)
     m_profiles = {def};
 }
 
+InputHandler::~InputHandler()
+{
+    stop();
+}
+
 void InputHandler::setProfiles(const QList<Profile>& profiles)
 {
     QMutexLocker lock(&m_profilesMutex);
@@ -805,12 +810,18 @@ void InputHandler::stop()
 {
     m_running = false;
     quit();
-    wait(2000);
+    if (!wait(2000))
+    {
+        qWarning() << "[InputHandler] Waiting for input device cleanup";
+        // evdev/uinput close can outlive the warning deadline. Neither the
+        // QThread nor its device state may be destroyed or reused before join.
+        wait();
+    }
 }
 
 void InputHandler::run()
 {
-    if (m_devicePath.isEmpty()) return;
+    if (!m_running || m_devicePath.isEmpty()) return;
     QElapsedTimer startupTimer;
     startupTimer.start();
     constexpr qint64 kMirrorWarmupMs = 500;
@@ -1137,6 +1148,7 @@ void InputHandler::run()
             m_running = false;
             break;
         }
+        if (!m_running) break;
         syncStartupLedsIfDue();
         if (hotplugRescanAtMs > 0 && QDateTime::currentMSecsSinceEpoch() >= hotplugRescanAtMs)
         {
@@ -1155,7 +1167,7 @@ void InputHandler::run()
                 attachDevice(path, exclusive);
             }
         }
-        for (int i = 0; i < n; ++i)
+        for (int i = 0; i < n && m_running; ++i)
         {
             auto* source = static_cast<PollSource*>(events[i].data.ptr);
             if (!source) continue;
@@ -1163,7 +1175,7 @@ void InputHandler::run()
             {
                 alignas(inotify_event) char buf[4096];
                 bool sawEventNode = false;
-                while (true)
+                while (m_running)
                 {
                     const ssize_t len = ::read(source->fd, buf, sizeof(buf));
                     if (len <= 0) break;
@@ -1206,12 +1218,14 @@ void InputHandler::run()
 
             auto* e = source->dev;
             input_event ev{};
-            int rc;
-            while ((rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_NORMAL, &ev)) >= 0)
+            int rc = 0;
+            while (m_running &&
+                   (rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_NORMAL, &ev)) >= 0)
             {
                 if (rc == LIBEVDEV_READ_STATUS_SYNC)
                 {
-                    while (libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_SYNC, &ev) >= 0)
+                    while (m_running &&
+                           libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_SYNC, &ev) >= 0)
                         forwardUinputEvent(e, ev);
                     continue;
                 }

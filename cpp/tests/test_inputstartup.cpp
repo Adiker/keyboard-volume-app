@@ -17,6 +17,7 @@
 #include <iostream>
 #include <fcntl.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -51,6 +52,7 @@ std::map<const libevdev*, Mirror*> mirrors;
 std::vector<input_event> forwarded;
 std::atomic<int> creates{0}, completedCreates{0}, grabs{0}, overlap{0}, opens{0};
 std::atomic<int> secondCreateDelayMs{120};
+std::atomic<int> nextDestroyDelayMs{0};
 std::atomic<bool> failCreate{false}, failPoll{false}, withLeds{false}, failReadWrite{false};
 std::atomic<bool> echoPhysicalLeds{false};
 std::atomic<int> ledOpens{0}, ledCloses{0}, ledQueries{0}, ledWrites{0};
@@ -128,6 +130,7 @@ void reset()
     creates = 0;
     completedCreates = 0;
     secondCreateDelayMs = 120;
+    nextDestroyDelayMs = 0;
     grabs = 0;
     overlap = 0;
     opens = 0;
@@ -314,6 +317,8 @@ extern "C"
     }
     void __wrap_libevdev_uinput_destroy(libevdev_uinput* ui)
     {
+        if (const int delay = nextDestroyDelayMs.exchange(0); delay > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
         std::lock_guard lock(mx);
         auto* mirror = reinterpret_cast<Mirror*>(ui);
         mirrors.erase(mirror->dev);
@@ -615,6 +620,19 @@ TEST(Startup, StopDuringPreparationDoesNotGrab)
     EXPECT_EQ(grabs, 0);
     EXPECT_EQ(active(), 0);
 }
+TEST(Startup, DestructionJoinsSlowDeviceCleanup)
+{
+    reset();
+    auto handler = std::make_unique<InputHandler>();
+    handler->startDevice("/dev/input/event0");
+    ASSERT_TRUE(waitFor([] { return active() == 2; }));
+    nextDestroyDelayMs = 2400;
+    handler.reset();
+    std::lock_guard lock(mx);
+    EXPECT_TRUE(mirrors.empty());
+    EXPECT_TRUE(sources.empty());
+}
+
 TEST(Startup, MirrorFailureLeavesPhysicalInputUntouched)
 {
     reset();

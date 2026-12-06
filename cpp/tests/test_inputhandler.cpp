@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <QCoreApplication>
 #include <QSignalSpy>
+#include <QSemaphore>
 #include <QSet>
 #include <QList>
 
@@ -30,6 +31,36 @@ TEST(InputHandler, DefaultProfileSeed)
     EXPECT_EQ(profs[0].hotkeys.volumeUp, 115);
     EXPECT_EQ(profs[0].hotkeys.volumeDown, 114);
     EXPECT_EQ(profs[0].hotkeys.mute, 113);
+}
+
+TEST(InputHandler, StopWaitsForSlowDeviceCleanup)
+{
+    class SlowCleanupHandler final : public InputHandler
+    {
+      public:
+        QSemaphore entered;
+
+      protected:
+        void run() override
+        {
+            entered.release();
+            // Simulate kernel device cleanup taking longer than the old 2s limit.
+            QThread::msleep(2400);
+        }
+    };
+
+    SlowCleanupHandler handler;
+    handler.start();
+    if (!handler.entered.tryAcquire(1, 2000))
+    {
+        handler.wait();
+        FAIL() << "Input thread never entered its cleanup simulation";
+    }
+    handler.stop();
+    const bool stillRunning = handler.isRunning();
+    // Join even on a regression, so the assertion isn't masked by Qt's abort.
+    handler.wait();
+    EXPECT_FALSE(stillRunning);
 }
 
 TEST(InputHandler, SetProfilesRoundTrip)
