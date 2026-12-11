@@ -530,7 +530,14 @@ bool runSwayIpc(const QString& socketPath, const std::atomic<bool>& running,
             emitError(QStringLiteral("Sway/i3 initial tree request failed"));
         return false;
     }
-    if (const auto initial = extractFocusedAppFromSwayTree(treePayload)) report(*initial);
+    const QJsonDocument tree = QJsonDocument::fromJson(treePayload);
+    if (!tree.isObject())
+    {
+        ::close(fd);
+        emitError(QStringLiteral("Invalid Sway/i3 window tree"));
+        return false;
+    }
+    if (const auto initial = findFocusedInSwayNode(tree.object())) report(*initial);
 
     // 2. Subscribe to window focus events.
     const QByteArray subReq =

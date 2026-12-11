@@ -521,6 +521,38 @@ TEST(WindowTrackerIpcLive, SwaySocketQueriesTreeAndStreamsWindowFocus)
     EXPECT_EQ(seen[1], QStringLiteral("discord"));
 }
 
+TEST(WindowTrackerIpcLive, SwayRejectsMalformedWindowTree)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString path = QDir(tmp.path()).filePath(QStringLiteral("sway.sock"));
+    const int srv = listenUnixSocket(path);
+    ASSERT_GE(srv, 0);
+    std::thread server(
+        [srv]()
+        {
+            const int c = ::accept(srv, nullptr, nullptr);
+            if (c >= 0)
+            {
+                char header[14];
+                (void)::read(c, header, sizeof(header));
+                const auto reply = windowtracker_ipc::encodeSwayIpcMessage(
+                    windowtracker_ipc::kSwayMsgGetTree, QByteArrayLiteral("invalid JSON"));
+                (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                ::close(c);
+            }
+            ::close(srv);
+        });
+
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runSwayIpc(
+        path, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+    server.join();
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(errors, QStringList{QStringLiteral("Invalid Sway/i3 window tree")});
+}
+
 TEST(WindowTrackerIpcLive, SwayRejectsFailedOrUnexpectedSubscriptionReplies)
 {
     for (const auto& reply : {windowtracker_ipc::encodeSwayIpcMessage(

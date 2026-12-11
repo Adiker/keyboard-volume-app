@@ -178,7 +178,12 @@ TEST(AppWiring, InitializationIsSingleUseEvenAfterCleanup)
     auto* tray = h.app->trayApp();
     auto* osd = h.app->osdWindow();
 
-    h.app->init();
+    AppInitOptions opts;
+    opts.volumeCtrl = &h.vc;
+    opts.startInputDevice = false;
+    opts.startWindowTracker = false;
+    opts.registerDbus = false;
+    h.app->init(opts);
     EXPECT_EQ(h.app->inputHandler(), input);
     EXPECT_EQ(h.app->trayApp(), tray);
     EXPECT_EQ(h.app->osdWindow(), osd);
@@ -188,7 +193,7 @@ TEST(AppWiring, InitializationIsSingleUseEvenAfterCleanup)
     EXPECT_EQ(h.vc.changeCalls.size(), 1);
 
     h.app->cleanup();
-    h.app->init();
+    h.app->init(opts);
     EXPECT_EQ(h.app->inputHandler(), input);
     EXPECT_EQ(h.app->trayApp(), tray);
     EXPECT_EQ(h.app->osdWindow(), osd);
