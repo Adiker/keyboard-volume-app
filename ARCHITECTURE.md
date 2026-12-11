@@ -104,6 +104,7 @@ keyboard-volume-app/
 `main.cpp` handles process bootstrap (Wayland/XCB `QT_QPA_PLATFORM` probe, Unix signal self-pipe, CLI `--version`/`--help` via `QCommandLineParser`, D-Bus singleton guard, `FirstRunWizard`, and restart-after-import). `App` lives in `cpp/src/app.h/cpp` as the root coordinator using **two-phase initialization**:
 - **Constructor** takes an optional `std::unique_ptr<Config>` (creating a default `Config` in production)
 - **`init(AppInitOptions)`** creates all remaining components, connects signals, starts evdev, registers D-Bus/MPRIS interfaces, and starts `WindowTracker` when enabled. `AppInitOptions` lets tests inject a mock `VolumeController` and opt out of hardware evdev/WindowTracker/default D-Bus names without changing production startup.
+- `init()` is single-use for each `App`, including after `cleanup()`; a repeated call logs a warning and leaves existing components unchanged. Create a new `App` for a new lifecycle.
 
 On first run (`Config::isFirstRun()`), a `FirstRunWizard` is shown before `App::init()` to guide the user through language, input device, and default application selection. If the wizard is cancelled the app exits immediately.
 
@@ -268,6 +269,8 @@ Shared utility for listing idle PipeWire audio clients and controlling PipeWire 
 - **`pwclientfilter.{h,cpp}`** (`clientsFromPipeWireGlobals()`, `pipeWireNodeMatchesApp()`, `pwdetail::populateNodeOwner()`) — pure filtering, client-id owner mapping, and name normalization without libpipewire I/O.
 - **`pwnodecontrol.{h,cpp}`** (`PipeWireNode` volume math, `pwdetail::readNodeProps()`, `pwdetail::setNodeProps()`) — `SPA_PARAM_Props` reader/writer.
 - **`pwutils.cpp`** — thin `PipeWireVolumeBackend` facade and compatibility one-shot free functions.
+
+Registry callbacks mutate `PipeWireSession::globals` on the PipeWire loop. Read or copy it only while holding that loop's lock, including when resolving the owner of a single node.
 
 - **`PipeWireClient` struct** — `{ QString name; QString binary; QString id; }`
 - **`PipeWireNode` struct** — node identity plus `rawVolume`, `channelVolumes`, mute state, and helpers for the mixer-visible and effective levels. `object.serial` distinguishes a newly created node when PipeWire reuses a global id.
@@ -919,7 +922,7 @@ GitHub Actions CI is enabled in `.github/workflows/ci.yml` for PRs and pushes to
 `clang-format` only for changed C++ files under `cpp/src` and `cpp/tests`.
 The CI workflow is path-filtered: docs-only changes such as Markdown updates do
 not run CI, while changes under `cpp/`, `pkg/`, `deploy/`, `resources/`, CMake
-files, or `.github/workflows/ci.yml` do.
+files, `.github/workflows/ci.yml`, or `.clang-tidy` do.
 On Release builds it also runs CPack (`DEB`/`RPM`) and uploads the packages as
 workflow artifacts.
 
@@ -932,7 +935,12 @@ publishes a GitHub Release whose body is the matching section of `CHANGELOG.md`
 `CPACK_PACKAGE_VERSION`).
 `clang-tidy` runs in CI as a blocking check ("Clang-Tidy changed C++ files") on
 changed `.cpp`/`.cc`/`.cxx` files under `cpp/src` and `cpp/tests`, with
-`WarningsAsErrors: "*"` configured in `.clang-tidy` at the repo root.
+`WarningsAsErrors: "*"` configured in `.clang-tidy` at the repo root. When
+`.clang-tidy` or a C++ header changes, that job analyzes the configured translation
+units so the configuration and changed headers are checked throughout the tree.
+CI enables the optional input
+startup and PipeWire helper targets for analysis. The native Wayland OSD test is
+reported as skipped when LayerShellQt is unavailable on the runner.
 
 To run clang-tidy locally on changed files (requires a Debug build with
 `compile_commands.json`):
