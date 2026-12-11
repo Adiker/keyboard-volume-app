@@ -1,6 +1,7 @@
 #pragma once
 #include "appcycler.h"
 #include "config.h" // Profile
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -152,6 +153,7 @@ class DbusInterface : public QObject
     Q_SCRIPTABLE void appStopped(const QString& name, const QString& binary);
 
   private:
+    void setActiveAppInternal(const QString& name, bool allowSnapshotApp);
     // Build the QVariantList wire representation from current Config profiles.
     QVariantList buildProfilesProp() const;
     QVariantList buildScenesProp() const;
@@ -178,4 +180,5 @@ class DbusInterface : public QObject
     QVariantList m_scenesProp;
     QVariantList m_sinksProp;
     AppCycler m_appCycler;
+    QElapsedTimer m_appCycleClock;
 };

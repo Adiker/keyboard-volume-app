@@ -117,7 +117,8 @@ bool readNodeProps(PipeWireSession& session, uint32_t nodeId, PipeWireNode* stat
     };
 
     pw_node_add_listener(node, &nodeListener, &nodeEvents, &reader);
-    session.activeProxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    const uint32_t proxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    session.activeProxyId = proxyId;
     session.activeProxyError = false;
     pw_node_enum_params(node, 0, SPA_PARAM_Props, 0, 1, nullptr);
     const bool synced = session.sync(kPwSyncTimeoutMs);
@@ -150,7 +151,7 @@ bool readNodeProps(PipeWireSession& session, uint32_t nodeId, PipeWireNode* stat
 
 bool setNodeProps(PipeWireSession& session, uint32_t nodeId, std::optional<double> rawVolume,
                   const QList<double>& channelVolumes, std::optional<bool> muted,
-                  bool* sessionFailed)
+                  bool* sessionFailed, const QString& expectedSerial)
 {
     if (sessionFailed) *sessionFailed = false;
     pw_thread_loop_lock(session.loop);
@@ -160,6 +161,33 @@ bool setNodeProps(PipeWireSession& session, uint32_t nodeId, std::optional<doubl
     {
         pw_thread_loop_unlock(session.loop);
         return false;
+    }
+
+    // Validate identity on the same proxy used for the write. A separate
+    // lookup followed by a bind can target a different node after ID reuse.
+    spa_hook identityListener{};
+    PipeWireNode identity;
+    NodeParamReader identityReader;
+    identityReader.state = &identity;
+    static const pw_node_events identityEvents{PW_VERSION_NODE_EVENTS, &NodeParamReader::onNodeInfo,
+                                               nullptr};
+    if (!expectedSerial.isEmpty())
+    {
+        pw_node_add_listener(node, &identityListener, &identityEvents, &identityReader);
+        session.activeProxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+        session.activeProxyError = false;
+        const bool synced = session.sync(kPwSyncTimeoutMs);
+        if (!synced && sessionFailed) *sessionFailed = true;
+        const bool matches =
+            synced && !session.activeProxyError && identity.objectSerial == expectedSerial;
+        spa_hook_remove(&identityListener);
+        session.activeProxyId = SPA_ID_INVALID;
+        if (!matches)
+        {
+            pw_proxy_destroy(reinterpret_cast<pw_proxy*>(node));
+            pw_thread_loop_unlock(session.loop);
+            return false;
+        }
     }
 
     std::array<uint8_t, 4096> buffer{};
@@ -186,7 +214,8 @@ bool setNodeProps(PipeWireSession& session, uint32_t nodeId, std::optional<doubl
     if (muted) spa_pod_builder_add(&builder, SPA_PROP_mute, SPA_POD_Bool(*muted), 0);
     const auto* param = static_cast<const spa_pod*>(spa_pod_builder_pop(&builder, &frame));
 
-    session.activeProxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    const uint32_t proxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    session.activeProxyId = proxyId;
     session.activeProxyError = false;
     bool ok = false;
     if (param && pw_node_set_param(node, SPA_PARAM_Props, 0, param) >= 0)

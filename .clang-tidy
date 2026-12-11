@@ -34,7 +34,7 @@ WarningsAsErrors: "*"
 # clang-tidy picks it up automatically when run from the build directory
 # or when passed via -p <build-dir>.
 
-HeaderFilterRegex: "^.*cpp/src/.*\\.h$"
+HeaderFilterRegex: "^.*cpp/(src|tests)/.*\\.(h|hh|hpp|hxx)$"
 
 CheckOptions:
   - key: modernize-use-default-member-init.UseAssignment
