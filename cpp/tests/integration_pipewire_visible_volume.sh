@@ -387,6 +387,7 @@ PIPEWIRE_REMOTE="$XDG_RUNTIME_DIR/pipewire-0" \
     "$BUILD_DIR/tests/test_volumecontroller" --gtest_filter=VolumeController.ChangeVolumeAndToggleMute
 assert_node_state "volume controller smoke test leaves external audio unchanged" kv-active 1.0 "1.0,1.0"
 "$PW_HELPER" reuse "$ACTIVE_NODE" | tee "$TEST_ROOT/connection-reuse.log"
+"$PW_HELPER" identity "$ACTIVE_NODE"
 grep -q "reused=true" "$TEST_ROOT/connection-reuse.log"
 pw-cli set-param "$ACTIVE_NODE" Props '{ volume: 0.250000 }' >/dev/null
 assert_node_state "pre-existing hidden multiplier" kv-active 0.25 "1.0,1.0"

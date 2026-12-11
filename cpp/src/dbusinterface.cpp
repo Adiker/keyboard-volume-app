@@ -4,7 +4,6 @@
 #include "volumecontroller.h"
 #include "audioapp.h"
 
-#include <QDateTime>
 #include <QDebug>
 #include <QVariantMap>
 #include <algorithm>
@@ -30,6 +29,7 @@ QVariant hotkeyBindingVariant(const HotkeyBinding& binding)
 DbusInterface::DbusInterface(Config* config, VolumeController* volumeCtrl, QObject* parent)
     : QObject(parent), m_config(config), m_volumeCtrl(volumeCtrl)
 {
+    m_appCycleClock.start();
     m_activeApp = m_config->defaultProfile().primaryApp();
     m_volumeStep = m_config->volumeStep();
     m_progressEnabled = m_config->osd().progressEnabled;
@@ -148,8 +148,13 @@ void DbusInterface::setMuted(bool muted)
 
 void DbusInterface::setActiveApp(const QString& name)
 {
+    setActiveAppInternal(name, false);
+}
+
+void DbusInterface::setActiveAppInternal(const QString& name, bool allowSnapshotApp)
+{
     if (m_activeApp == name && !m_focusedAppActive) return;
-    if (!m_apps.contains(name) && !m_apps.isEmpty())
+    if (!allowSnapshotApp && !m_apps.contains(name) && !m_apps.isEmpty())
     {
         qDebug() << "[DbusInterface] unknown app:" << name;
         return;
@@ -277,19 +282,19 @@ QString DbusInterface::cycleActiveAppAt(int direction, qint64 nowMs)
 {
     QString next = m_appCycler.step(m_apps, m_activeApp, direction, nowMs);
     if (next.isEmpty()) return {};
-    setActiveApp(next);
+    setActiveAppInternal(next, true);
     if (m_volumeCtrl) m_volumeCtrl->queryVolume(next);
     return next;
 }
 
 void DbusInterface::NextActiveApp()
 {
-    (void)cycleActiveAppAt(+1, QDateTime::currentMSecsSinceEpoch());
+    (void)cycleActiveAppAt(+1, m_appCycleClock.elapsed());
 }
 
 void DbusInterface::PreviousActiveApp()
 {
-    (void)cycleActiveAppAt(-1, QDateTime::currentMSecsSinceEpoch());
+    (void)cycleActiveAppAt(-1, m_appCycleClock.elapsed());
 }
 
 void DbusInterface::setMprisClient(MprisClient* client)

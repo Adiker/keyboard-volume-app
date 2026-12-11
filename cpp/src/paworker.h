@@ -6,6 +6,7 @@
 #include "pwutils.h"
 #include "volumecontroller.h"
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QMap>
 #include <QMutex>
@@ -102,6 +103,8 @@ class PaWorker : public QObject
     {
         QString app;
         std::optional<uint32_t> pipeWireNodeId;
+        QString pipeWireObjectSerial;
+        uint64_t pipeWireGeneration = 0;
         uint32_t pulseSinkInputIndex = PA_INVALID_INDEX;
         QList<double> visibleChannelVolumes;
         pa_cvolume pulseChannelVolume{};
@@ -189,7 +192,7 @@ class PaWorker : public QObject
     bool m_duckingFading = false;
     bool m_duckingFadingToDucked = false;
     int m_duckingFadeDurationMs = 0;
-    qint64 m_duckingFadeStartMs = 0;
+    QElapsedTimer m_duckingFadeClock;
     QList<DuckingFadeEntry> m_duckingFadeEntries;
     QList<AudioApp> m_listCache;
     qint64 m_listCacheTs = 0;

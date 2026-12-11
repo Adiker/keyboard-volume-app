@@ -566,6 +566,13 @@ class LibPulseBackend final : public IPaBackend
         return m_pipeWire.setVisibleChannelVolumes(nodeId, channelVolumes);
     }
 
+    bool pwSetVisibleChannelVolumesIfSerial(uint32_t nodeId, const QList<double>& channels,
+                                            const QString& serial, uint64_t generation) override
+    {
+        return !serial.isEmpty() && generation != 0 &&
+               m_pipeWire.setVisibleChannelVolumes(nodeId, channels, serial, generation);
+    }
+
     bool pwRestoreVolumeState(uint32_t nodeId, double rawVolume,
                               const QList<double>& channelVolumes) override
     {
