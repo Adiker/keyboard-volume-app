@@ -47,7 +47,7 @@ struct PipeWireSession
     int pendingSeq = 0;
     bool syncDone = false;
     std::atomic_bool coreError{false};
-    // These fields are accessed only while holding the PipeWire loop lock.
+    // Accessed only while holding the PipeWire loop lock.
     uint32_t activeProxyId = SPA_ID_INVALID;
     bool activeProxyError = false;
 
