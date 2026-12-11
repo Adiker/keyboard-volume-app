@@ -113,7 +113,9 @@ Unmatched windows retain the last matching target.
 
 Enable Focus audio ducking in a profile to lower every other known audio app to
 a configured percentage. Press the profile's ducking binding again to restore
-the saved levels.
+the saved levels. For PipeWire streams, restoration is skipped if the original
+stream cannot be identified safely, for example after it has been replaced or
+the PipeWire connection has been recreated. Check the app volume in that case.
 
 Audio scenes are named presets. A scene target can set any combination of:
 

@@ -218,6 +218,13 @@ skip-name lists through its four `extra_*` and `remove_*` arrays.
 
 ## OSD playback and layout fields
 
+`anchor` selects `custom` coordinates or one of `top-left`, `top-center`,
+`top-right`, `center-left`, `center`, `center-right`, `bottom-left`,
+`bottom-center`, and `bottom-right`. `margin_x` and `margin_y` set offsets in
+pixels. `custom_css_path` may point to a Qt stylesheet (up to 256 KiB); for
+example, `QLabel#name_label { color: #ff0000; }` changes the application label.
+An empty or unreadable path uses the built-in appearance.
+
 `progress_enabled` controls the progress row; `progress_interactive` controls
 mouse seeking; `progress_poll_ms` is clamped to 200–2000 ms. `progress_label_mode`
 accepts `app`, `title_artist`, `artist_title`, `app_track`, `player_track`,

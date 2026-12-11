@@ -50,7 +50,7 @@ bool writeAll(int fd, const char* data, size_t len)
     size_t written = 0;
     while (written < len)
     {
-        const ssize_t n = ::write(fd, data + written, len - written);
+        const ssize_t n = ::send(fd, data + written, len - written, MSG_NOSIGNAL);
         if (n < 0)
         {
             if (errno == EINTR) continue;
@@ -360,6 +360,7 @@ bool runHyprlandIpc(const QString& cmdSocketPath, const QString& eventSocketPath
 
     QByteArray buffer;
     char chunk[1024];
+    bool disconnected = false;
     while (running.load(std::memory_order_acquire))
     {
         pollfd pfd{evFd, POLLIN, 0};
@@ -367,6 +368,7 @@ bool runHyprlandIpc(const QString& cmdSocketPath, const QString& eventSocketPath
         if (rc < 0)
         {
             if (errno == EINTR) continue;
+            disconnected = true;
             break;
         }
         if (rc == 0) continue;
@@ -375,13 +377,23 @@ bool runHyprlandIpc(const QString& cmdSocketPath, const QString& eventSocketPath
               static_cast<unsigned int>(POLLNVAL))) != 0U)
         {
             const ssize_t n = ::read(evFd, chunk, sizeof(chunk));
-            if (n <= 0) break;
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0)
+            {
+                disconnected = true;
+                break;
+            }
             buffer.append(chunk, static_cast<qsizetype>(n));
         }
         else if ((static_cast<unsigned int>(pfd.revents) & static_cast<unsigned int>(POLLIN)) != 0U)
         {
             const ssize_t n = ::read(evFd, chunk, sizeof(chunk));
-            if (n <= 0) break;
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0)
+            {
+                disconnected = true;
+                break;
+            }
             buffer.append(chunk, static_cast<qsizetype>(n));
         }
 
@@ -396,6 +408,11 @@ bool runHyprlandIpc(const QString& cmdSocketPath, const QString& eventSocketPath
     }
 
     ::close(evFd);
+    if (disconnected && running.load(std::memory_order_acquire))
+    {
+        emitError(QStringLiteral("Hyprland event socket disconnected"));
+        return false;
+    }
     return true;
 }
 
@@ -423,6 +440,7 @@ bool runNiriIpc(const QString& socketPath, const std::atomic<bool>& running,
     bool hasEmitted = false;
     QByteArray buffer;
     char chunk[2048];
+    bool disconnected = false;
 
     while (running.load(std::memory_order_acquire))
     {
@@ -431,11 +449,17 @@ bool runNiriIpc(const QString& socketPath, const std::atomic<bool>& running,
         if (rc < 0)
         {
             if (errno == EINTR) continue;
+            disconnected = true;
             break;
         }
         if (rc == 0) continue;
         const ssize_t n = ::read(fd, chunk, sizeof(chunk));
-        if (n <= 0) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0)
+        {
+            disconnected = true;
+            break;
+        }
         buffer.append(chunk, static_cast<qsizetype>(n));
 
         qsizetype nl = buffer.indexOf('\n');
@@ -445,6 +469,13 @@ bool runNiriIpc(const QString& socketPath, const std::atomic<bool>& running,
             buffer.remove(0, nl + 1);
             if (!line.isEmpty())
             {
+                const QJsonDocument reply = QJsonDocument::fromJson(line);
+                if (reply.isObject() && reply.object().contains(QStringLiteral("Err")))
+                {
+                    ::close(fd);
+                    emitError(QStringLiteral("Niri EventStream subscription was rejected"));
+                    return false;
+                }
                 if (const auto app = applyNiriEventLine(line, state))
                 {
                     if (!hasEmitted || *app != lastApp)
@@ -460,6 +491,11 @@ bool runNiriIpc(const QString& socketPath, const std::atomic<bool>& running,
     }
 
     ::close(fd);
+    if (disconnected && running.load(std::memory_order_acquire))
+    {
+        emitError(QStringLiteral("Niri IPC socket disconnected"));
+        return false;
+    }
     return true;
 }
 
@@ -484,15 +520,24 @@ bool runSwayIpc(const QString& socketPath, const std::atomic<bool>& running,
 
     // 1. Initial focused window from GET_TREE.
     const QByteArray treeReq = encodeSwayIpcMessage(kSwayMsgGetTree, {});
-    if (writeAll(fd, treeReq.constData(), static_cast<size_t>(treeReq.size())))
+    uint32_t treeType = 0;
+    QByteArray treePayload;
+    if (!writeAll(fd, treeReq.constData(), static_cast<size_t>(treeReq.size())) ||
+        !readSwayMessage(fd, treeType, treePayload, running, 1000) || treeType != kSwayMsgGetTree)
     {
-        uint32_t type = 0;
-        QByteArray payload;
-        if (readSwayMessage(fd, type, payload, running, 1000) && type == kSwayMsgGetTree)
-        {
-            if (const auto initial = extractFocusedAppFromSwayTree(payload)) report(*initial);
-        }
+        ::close(fd);
+        if (running.load(std::memory_order_acquire))
+            emitError(QStringLiteral("Sway/i3 initial tree request failed"));
+        return false;
     }
+    const QJsonDocument tree = QJsonDocument::fromJson(treePayload);
+    if (!tree.isObject())
+    {
+        ::close(fd);
+        emitError(QStringLiteral("Invalid Sway/i3 window tree"));
+        return false;
+    }
+    if (const auto initial = findFocusedInSwayNode(tree.object())) report(*initial);
 
     // 2. Subscribe to window focus events.
     const QByteArray subReq =
@@ -506,18 +551,26 @@ bool runSwayIpc(const QString& socketPath, const std::atomic<bool>& running,
 
     uint32_t subReplyType = 0;
     QByteArray subReply;
-    if (!readSwayMessage(fd, subReplyType, subReply, running, 1000))
+    if (!readSwayMessage(fd, subReplyType, subReply, running, 1000) ||
+        subReplyType != kSwayMsgSubscribe ||
+        !QJsonDocument::fromJson(subReply).object()[QStringLiteral("success")].toBool(false))
     {
         ::close(fd);
-        emitError(QStringLiteral("Sway/i3 subscribe handshake failed"));
+        if (running.load(std::memory_order_acquire))
+            emitError(QStringLiteral("Sway/i3 subscribe handshake failed"));
         return false;
     }
 
+    bool disconnected = false;
     while (running.load(std::memory_order_acquire))
     {
         uint32_t msgType = 0;
         QByteArray payload;
-        if (!readSwayMessage(fd, msgType, payload, running)) break;
+        if (!readSwayMessage(fd, msgType, payload, running))
+        {
+            disconnected = true;
+            break;
+        }
         if (msgType == kSwayEventWindow)
         {
             if (const auto app = parseSwayWindowEvent(payload)) report(*app);
@@ -525,6 +578,11 @@ bool runSwayIpc(const QString& socketPath, const std::atomic<bool>& running,
     }
 
     ::close(fd);
+    if (disconnected && running.load(std::memory_order_acquire))
+    {
+        emitError(QStringLiteral("Sway/i3 IPC socket disconnected"));
+        return false;
+    }
     return true;
 }
 

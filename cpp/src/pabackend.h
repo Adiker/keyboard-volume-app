@@ -79,6 +79,9 @@ class IPaBackend
     virtual bool pwSetVisibleVolume(uint32_t nodeId, double volume, uint32_t channelCount) = 0;
     virtual bool pwSetVisibleChannelVolumes(uint32_t nodeId,
                                             const QList<double>& channelVolumes) = 0;
+    virtual bool pwSetVisibleChannelVolumesIfSerial(uint32_t nodeId,
+                                                    const QList<double>& channelVolumes,
+                                                    const QString& serial, uint64_t generation) = 0;
     virtual bool pwRestoreVolumeState(uint32_t nodeId, double rawVolume,
                                       const QList<double>& channelVolumes) = 0;
     virtual bool pwSetMute(uint32_t nodeId, bool muted) = 0;

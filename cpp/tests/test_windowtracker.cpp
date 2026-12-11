@@ -433,6 +433,37 @@ TEST(WindowTrackerIpcLive, NiriSocketStreamsEventStreamFocus)
     EXPECT_EQ(seen[1], QStringLiteral("firefox"));
 }
 
+TEST(WindowTrackerIpcLive, NiriRejectedSubscriptionReportsFailure)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString path = QDir(tmp.path()).filePath(QStringLiteral("niri.sock"));
+    const int srv = listenUnixSocket(path);
+    ASSERT_GE(srv, 0);
+    std::thread server(
+        [srv]()
+        {
+            const int c = ::accept(srv, nullptr, nullptr);
+            if (c >= 0)
+            {
+                char request[64];
+                (void)::read(c, request, sizeof(request));
+                const QByteArray reply = "{\"Err\":\"subscription failed\"}\n";
+                (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                usleep(150000);
+                ::close(c);
+            }
+            ::close(srv);
+        });
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runNiriIpc(
+        path, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+    server.join();
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(errors, QStringList{QStringLiteral("Niri EventStream subscription was rejected")});
+}
+
 TEST(WindowTrackerIpcLive, SwaySocketQueriesTreeAndStreamsWindowFocus)
 {
     QTemporaryDir tmp;
@@ -488,6 +519,205 @@ TEST(WindowTrackerIpcLive, SwaySocketQueriesTreeAndStreamsWindowFocus)
     ASSERT_EQ(seen.size(), 2);
     EXPECT_EQ(seen[0], QStringLiteral("vlc"));
     EXPECT_EQ(seen[1], QStringLiteral("discord"));
+}
+
+TEST(WindowTrackerIpcLive, SwayRejectsMalformedWindowTree)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString path = QDir(tmp.path()).filePath(QStringLiteral("sway.sock"));
+    const int srv = listenUnixSocket(path);
+    ASSERT_GE(srv, 0);
+    std::thread server(
+        [srv]()
+        {
+            const int c = ::accept(srv, nullptr, nullptr);
+            if (c >= 0)
+            {
+                char header[14];
+                (void)::read(c, header, sizeof(header));
+                const auto reply = windowtracker_ipc::encodeSwayIpcMessage(
+                    windowtracker_ipc::kSwayMsgGetTree, QByteArrayLiteral("invalid JSON"));
+                (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                ::close(c);
+            }
+            ::close(srv);
+        });
+
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runSwayIpc(
+        path, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+    server.join();
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(errors, QStringList{QStringLiteral("Invalid Sway/i3 window tree")});
+}
+
+TEST(WindowTrackerIpcLive, SwayRejectsFailedOrUnexpectedSubscriptionReplies)
+{
+    for (const auto& reply : {windowtracker_ipc::encodeSwayIpcMessage(
+                                  windowtracker_ipc::kSwayMsgSubscribe, R"({"success":false})"),
+                              windowtracker_ipc::encodeSwayIpcMessage(
+                                  windowtracker_ipc::kSwayMsgGetTree, R"({"success":true})")})
+    {
+        QTemporaryDir tmp;
+        ASSERT_TRUE(tmp.isValid());
+        const QString path = QDir(tmp.path()).filePath(QStringLiteral("sway.sock"));
+        const int srv = listenUnixSocket(path);
+        ASSERT_GE(srv, 0);
+        std::thread server(
+            [srv, reply]()
+            {
+                const int c = ::accept(srv, nullptr, nullptr);
+                if (c >= 0)
+                {
+                    char buf[256];
+                    (void)::read(c, buf, 14);
+                    const auto tree = windowtracker_ipc::encodeSwayIpcMessage(
+                        windowtracker_ipc::kSwayMsgGetTree, R"({"nodes":[]})");
+                    (void)::write(c, tree.constData(), static_cast<size_t>(tree.size()));
+                    (void)::read(c, buf, sizeof(buf));
+                    (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                    ::close(c);
+                }
+                ::close(srv);
+            });
+        std::atomic<bool> running{true};
+        QStringList errors;
+        const bool ok = windowtracker_ipc::runSwayIpc(
+            path, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+        server.join();
+        EXPECT_FALSE(ok);
+        EXPECT_FALSE(errors.isEmpty());
+    }
+}
+
+TEST(WindowTrackerIpcLive, HyprlandDisconnectReturnsFalseAndReportsError)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString evPath = QDir(tmp.path()).filePath(QStringLiteral("hypr-ev.sock"));
+    const int evSrv = listenUnixSocket(evPath);
+    ASSERT_GE(evSrv, 0);
+
+    std::thread serverThread(
+        [evSrv]()
+        {
+            const int e = ::accept(evSrv, nullptr, nullptr);
+            if (e >= 0) ::close(e);
+            ::close(evSrv);
+        });
+
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runHyprlandIpc(
+        {}, evPath, running, [](const QString&) {},
+        [&](const QString& err) { errors.append(err); });
+    serverThread.join();
+
+    EXPECT_FALSE(ok);
+    EXPECT_FALSE(errors.isEmpty());
+}
+
+TEST(WindowTrackerIpcLive, NiriDisconnectReturnsFalseAndReportsError)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString sockPath = QDir(tmp.path()).filePath(QStringLiteral("niri-drop.sock"));
+    const int srv = listenUnixSocket(sockPath);
+    ASSERT_GE(srv, 0);
+
+    std::thread serverThread(
+        [srv]()
+        {
+            const int c = ::accept(srv, nullptr, nullptr);
+            if (c >= 0)
+            {
+                char req[64];
+                (void)::read(c, req, sizeof(req));
+                ::close(c);
+            }
+            ::close(srv);
+        });
+
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runNiriIpc(
+        sockPath, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+    serverThread.join();
+
+    EXPECT_FALSE(ok);
+    EXPECT_FALSE(errors.isEmpty());
+}
+
+TEST(WindowTrackerIpcLive, SwayDisconnectReturnsFalseAndReportsError)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString sockPath = QDir(tmp.path()).filePath(QStringLiteral("sway-drop.sock"));
+    const int srv = listenUnixSocket(sockPath);
+    ASSERT_GE(srv, 0);
+
+    std::thread serverThread(
+        [srv]()
+        {
+            const int c = ::accept(srv, nullptr, nullptr);
+            if (c >= 0)
+            {
+                char buf[256];
+                (void)::read(c, buf, 14);
+                const QByteArray treeReply = windowtracker_ipc::encodeSwayIpcMessage(
+                    windowtracker_ipc::kSwayMsgGetTree, R"({"nodes":[]})");
+                (void)::write(c, treeReply.constData(), static_cast<size_t>(treeReply.size()));
+
+                (void)::read(c, buf, sizeof(buf));
+                const QByteArray subReply = windowtracker_ipc::encodeSwayIpcMessage(
+                    windowtracker_ipc::kSwayMsgSubscribe, R"({"success":true})");
+                (void)::write(c, subReply.constData(), static_cast<size_t>(subReply.size()));
+                ::close(c);
+            }
+            ::close(srv);
+        });
+
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runSwayIpc(
+        sockPath, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+    serverThread.join();
+
+    EXPECT_FALSE(ok);
+    EXPECT_FALSE(errors.isEmpty());
+}
+
+TEST(WindowTrackerIpcLive, SwayWriteToClosedPeerDoesNotRaiseSigpipe)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString sockPath = QDir(tmp.path()).filePath(QStringLiteral("sway-epipe.sock"));
+    const int srv = listenUnixSocket(sockPath);
+    ASSERT_GE(srv, 0);
+
+    std::thread serverThread(
+        [srv]()
+        {
+            const int c = ::accept(srv, nullptr, nullptr);
+            if (c >= 0)
+            {
+                // Close immediately without reading GET_TREE so the follow-up
+                // SUBSCRIBE write hits a closed peer (EPIPE, never SIGPIPE).
+                ::close(c);
+            }
+            ::close(srv);
+        });
+
+    std::atomic<bool> running{true};
+    QStringList errors;
+    const bool ok = windowtracker_ipc::runSwayIpc(
+        sockPath, running, [](const QString&) {}, [&](const QString& err) { errors.append(err); });
+    serverThread.join();
+
+    EXPECT_FALSE(ok);
+    EXPECT_FALSE(errors.isEmpty());
 }
 
 int main(int argc, char** argv)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <list>
 #include <sys/epoll.h>
 #include <vector>
 
@@ -30,5 +31,13 @@ inline void retirePollSources(int epfd, Container& sources, EvdevDevice* dev)
         if (source.dev != dev) continue;
         epoll_ctl(epfd, EPOLL_CTL_DEL, source.fd, nullptr);
         source.dev = nullptr;
+        source.fd = -1;
     }
+}
+
+// Call only after the current epoll_wait() batch finishes. Using std::list keeps
+// addresses of surviving PollSource nodes stable for active epoll registrations.
+inline void pruneRetiredPollSources(std::list<PollSource>& sources)
+{
+    sources.remove_if([](const PollSource& source) { return source.fd < 0; });
 }

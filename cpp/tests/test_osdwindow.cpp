@@ -939,6 +939,30 @@ TEST(OSDWindowCustomCss, AppliesPanelQPropertiesAndFallsBackOnMissingFile)
     EXPECT_EQ(window.panelRadius(), -1);
 }
 
+TEST(OSDWindowCustomCss, StylesLabelWithCustomColor)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString cssPath = QDir(tmp.path()).filePath(QStringLiteral("theme.qss"));
+    QFile f(cssPath);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Text));
+    f.write("QLabel#name_label { color: #ff0000; }\n");
+    f.close();
+    Config config(tmp.path());
+    OsdConfig osd = config.osd();
+    osd.customCssPath = cssPath;
+    config.setOsd(osd);
+    OSDWindow window(&config);
+    window.show();
+    QApplication::processEvents();
+    EXPECT_EQ(window.m_labelName->palette().color(QPalette::WindowText), QColor("#ff0000"));
+    osd.customCssPath.clear();
+    config.setOsd(osd);
+    window.reloadStyles();
+    QApplication::processEvents();
+    EXPECT_EQ(window.m_labelName->palette().color(QPalette::WindowText), QColor(osd.colorText));
+}
+
 int main(int argc, char** argv)
 {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))

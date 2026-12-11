@@ -220,6 +220,13 @@ cztery tablice `extra_*` i `remove_*`.
 
 ## Pola postępu OSD i położenia
 
+`anchor` wybiera współrzędne `custom` albo jedną z pozycji: `top-left`,
+`top-center`, `top-right`, `center-left`, `center`, `center-right`,
+`bottom-left`, `bottom-center`, `bottom-right`. `margin_x` i `margin_y` określają
+odstępy w pikselach. `custom_css_path` może wskazywać arkusz stylów Qt (do
+256 KiB); na przykład `QLabel#name_label { color: #ff0000; }` zmienia kolor
+nazwy aplikacji. Pusta lub nieczytelna ścieżka przywraca wbudowany wygląd.
+
 `progress_enabled` włącza wiersz postępu, `progress_interactive` steruje
 seekowaniem myszą, a `progress_poll_ms` jest ograniczane do 200–2000 ms.
 `progress_label_mode` przyjmuje `app`, `title_artist`, `artist_title`,
