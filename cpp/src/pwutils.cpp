@@ -156,10 +156,11 @@ std::optional<PipeWireNode> PipeWireVolumeBackend::readNode(uint32_t nodeId)
         bool sessionFailed = false;
         pw_thread_loop_lock(session->loop);
         const bool ok = pwdetail::readNodeProps(*session, nodeId, &state, &sessionFailed);
+        // Registry callbacks mutate globals on this same PipeWire loop.
+        if (ok) pwdetail::populateNodeOwner(session->globals, state);
         pw_thread_loop_unlock(session->loop);
         if (ok)
         {
-            pwdetail::populateNodeOwner(session->globals, state);
             return state;
         }
         if (!sessionFailed) return std::nullopt;
