@@ -181,6 +181,9 @@ Właściwości `VolumeControl` to `Volume`, `Muted`, `ActiveApp`, `Apps`,
 - `appStopped(string name, string binary)` — znana wcześniej aplikacja audio
   zniknęła.
 
+Podczas utraty połączenia z PulseAudio sygnały o aplikacjach są wstrzymane do
+czasu ponownego połączenia i odświeżenia listy.
+
 ## Opcjonalny fałszywy endpoint MPRIS
 
 Po włączeniu Ustawienia → Postęp odtwarzania → **Eksponuj fałszywy endpoint

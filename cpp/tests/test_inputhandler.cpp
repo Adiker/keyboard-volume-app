@@ -767,6 +767,18 @@ TEST(PassiveModifierKeyboards, SelectIncludesIndependentModifierKeyboardsPassive
     EXPECT_EQ(selected[2], std::make_pair(QStringLiteral("/dev/input/event3"), false));
 }
 
+TEST(PassiveModifierKeyboards, OwnUinputMirrorIsExcludedEvenIfItMatchesHotkeys)
+{
+    const QList<HotkeyDeviceCandidate> candidates = {
+        {QStringLiteral("/dev/input/event1"), QStringLiteral("keyboard/input0"), true, true, true},
+        {QStringLiteral("/dev/input/event9"), QStringLiteral(""), true, true, true},
+    };
+    const auto selected = selectHotkeyDevices(QStringLiteral("/dev/input/event1"), candidates,
+                                              {QStringLiteral("/dev/input/event9")});
+    ASSERT_EQ(selected.size(), 1);
+    EXPECT_EQ(selected.first().first, QStringLiteral("/dev/input/event1"));
+}
+
 TEST(PassiveModifierKeyboards, DeviceHasTrackedModifierChecksCtrlAndShiftOnly)
 {
     std::unique_ptr<libevdev, decltype(&libevdev_free)> plain(libevdev_new(), &libevdev_free);
@@ -800,4 +812,63 @@ TEST(PassiveModifierKeyboards, AggregateHeldModifiersPreservesOtherDeviceOnDisco
     EXPECT_EQ(mods.size(), 1);
     EXPECT_FALSE(mods.contains(Modifier::Ctrl));
     EXPECT_TRUE(mods.contains(Modifier::Shift));
+}
+
+TEST(InputPoll, PruneRetiredPollSourcesRemovesDetachedEntriesWithoutMovingSurvivors)
+{
+    int p1[2];
+    int p2[2];
+    int p3[2];
+    ASSERT_EQ(pipe2(p1, O_NONBLOCK | O_CLOEXEC), 0);
+    ASSERT_EQ(pipe2(p2, O_NONBLOCK | O_CLOEXEC), 0);
+    ASSERT_EQ(pipe2(p3, O_NONBLOCK | O_CLOEXEC), 0);
+    const int epfd = epoll_create1(EPOLL_CLOEXEC);
+    ASSERT_GE(epfd, 0);
+
+    EvdevDevice removed;
+    EvdevDevice surviving;
+
+    std::list<PollSource> sources;
+    sources.push_back({PollSource::Type::EvdevInput, &removed, p1[0]});
+    sources.push_back({PollSource::Type::UinputOutput, &removed, p2[0]});
+    sources.push_back({PollSource::Type::EvdevInput, &surviving, p3[0]});
+    PollSource* survivingPtr = &sources.back();
+    sources.push_back({PollSource::Type::Inotify, nullptr, p3[1]});
+    PollSource* inotifyPtr = &sources.back();
+
+    for (auto& src : sources)
+    {
+        if (src.type == PollSource::Type::Inotify) continue;
+        epoll_event ev{};
+        ev.events = EPOLLIN;
+        ev.data.ptr = &src;
+        ASSERT_EQ(epoll_ctl(epfd, EPOLL_CTL_ADD, src.fd, &ev), 0);
+    }
+
+    retirePollSources(epfd, sources, &removed);
+    pruneRetiredPollSources(sources);
+
+    ASSERT_EQ(sources.size(), 2U);
+    auto it = sources.begin();
+    EXPECT_EQ(&(*it), survivingPtr);
+    EXPECT_EQ(it->dev, &surviving);
+    EXPECT_EQ(it->fd, p3[0]);
+    ++it;
+    EXPECT_EQ(&(*it), inotifyPtr);
+    EXPECT_EQ(it->type, PollSource::Type::Inotify);
+    EXPECT_EQ(it->dev, nullptr);
+    EXPECT_EQ(it->fd, p3[1]);
+
+    epoll_event ev{};
+    ASSERT_EQ(write(p3[1], "x", 1), 1);
+    ASSERT_EQ(epoll_wait(epfd, &ev, 1, 100), 1);
+    EXPECT_EQ(ev.data.ptr, survivingPtr);
+
+    close(epfd);
+    close(p1[0]);
+    close(p1[1]);
+    close(p2[0]);
+    close(p2[1]);
+    close(p3[0]);
+    close(p3[1]);
 }

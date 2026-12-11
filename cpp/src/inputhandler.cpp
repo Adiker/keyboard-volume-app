@@ -22,7 +22,7 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
-#include <deque>
+#include <list>
 #include <memory>
 #include <vector>
 
@@ -246,7 +246,8 @@ std::optional<HotkeyDeviceCandidate> runtimeDeviceInfo(const QString& path,
 } // namespace
 
 QList<std::pair<QString, bool>> selectHotkeyDevices(const QString& primaryPath,
-                                                    const QList<HotkeyDeviceCandidate>& candidates)
+                                                    const QList<HotkeyDeviceCandidate>& candidates,
+                                                    const QSet<QString>& excludedPaths)
 {
     QString physPrefix;
     for (const HotkeyDeviceCandidate& candidate : candidates)
@@ -263,6 +264,7 @@ QList<std::pair<QString, bool>> selectHotkeyDevices(const QString& primaryPath,
     QList<std::pair<QString, bool>> result;
     for (const HotkeyDeviceCandidate& info : candidates)
     {
+        if (excludedPaths.contains(info.path)) continue;
         const bool sibling =
             info.path == primaryPath ||
             (!physPrefix.isEmpty() && !info.phys.isEmpty() && info.phys.startsWith(physPrefix));
@@ -273,16 +275,18 @@ QList<std::pair<QString, bool>> selectHotkeyDevices(const QString& primaryPath,
 }
 
 QList<std::pair<QString, bool>> findHotkeyDevices(const QString& primaryPath,
-                                                  const QSet<HotkeyBinding>& hotkeys)
+                                                  const QSet<HotkeyBinding>& hotkeys,
+                                                  const QSet<QString>& excludedPaths)
 {
     // Read static sysfs metadata without opening/closing every evdev node.
     // Useful siblings and independent modifier keyboards stay passive readers.
     QList<HotkeyDeviceCandidate> candidates;
     for (const QString& path : listEvdevDevices())
     {
+        if (excludedPaths.contains(path)) continue;
         if (auto info = runtimeDeviceInfo(path, hotkeys)) candidates.append(std::move(*info));
     }
-    return selectHotkeyDevices(primaryPath, candidates);
+    return selectHotkeyDevices(primaryPath, candidates, excludedPaths);
 }
 
 QList<std::pair<QString, QString>> getVolumeDevices()
@@ -944,8 +948,10 @@ void InputHandler::run()
     QSet<QString> openPaths;
 
     int epfd = epoll_create1(EPOLL_CLOEXEC);
-    // std::deque keeps PollSource addresses stable across hot-plug push_back().
-    std::deque<PollSource> pollSources;
+    // std::list keeps PollSource addresses stable across both hot-plug push_back()
+    // and post-batch pruning of retired sources.
+    std::list<PollSource> pollSources;
+    bool hasDetachedDevices = false;
 
     // Modifier state — tracked per device across grabbed hotkey devices,
     // passive siblings, and independent passive modifier-bearing keyboards.
@@ -1047,6 +1053,7 @@ void InputHandler::run()
             openPaths.remove(meta.first);
             emit deviceDisconnected(meta.first, meta.second);
         }
+        hasDetachedDevices = true;
     };
 
     for (const auto& [path, exclusive] : candidates)
@@ -1118,7 +1125,15 @@ void InputHandler::run()
         if (hotplugRescanAtMs > 0 && QDateTime::currentMSecsSinceEpoch() >= hotplugRescanAtMs)
         {
             hotplugRescanAtMs = 0;
-            for (const auto& [path, exclusive] : findHotkeyDevices(m_devicePath, hotkeys))
+            QSet<QString> ownMirrors;
+            for (const auto& dev : devices)
+            {
+                if (!dev || !dev->uinput()) continue;
+                if (const char* path = libevdev_uinput_get_devnode(dev->uinput()))
+                    ownMirrors.insert(QString::fromLocal8Bit(path));
+            }
+            for (const auto& [path, exclusive] :
+                 findHotkeyDevices(m_devicePath, hotkeys, ownMirrors))
             {
                 if (!m_running) break;
                 attachDevice(path, exclusive);
@@ -1361,6 +1376,14 @@ void InputHandler::run()
                 qWarning() << "[InputHandler] Cannot read input device:" << strerror(-rc);
                 detachDevice(e);
             }
+        }
+
+        if (hasDetachedDevices)
+        {
+            pruneRetiredPollSources(pollSources);
+            std::erase_if(devices,
+                          [](const std::unique_ptr<EvdevDevice>& d) { return !d || !d->isOpen(); });
+            hasDetachedDevices = false;
         }
 
         if (!mirrorReadyAfter.isEmpty() && m_running)

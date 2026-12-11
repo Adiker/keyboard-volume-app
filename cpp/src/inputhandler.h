@@ -51,14 +51,16 @@ struct HotkeyDeviceCandidate
 //   - siblings without configured hotkeys → passive modifier observation
 //   - independent keyboards with tracked modifiers → passive read-only observation
 QList<std::pair<QString, bool>> selectHotkeyDevices(const QString& primaryPath,
-                                                    const QList<HotkeyDeviceCandidate>& candidates);
+                                                    const QList<HotkeyDeviceCandidate>& candidates,
+                                                    const QSet<QString>& excludedPaths = {});
 
 // Returns (path, exclusiveGrab) pairs for runtime hotkey handling:
 //   - devices exposing any configured hotkey binding → exclusive grab + uinput
 //   - siblings without configured bindings → passive observation
 //   - independent modifier-bearing devices → passive read-only observation
 QList<std::pair<QString, bool>> findHotkeyDevices(const QString& primaryPath,
-                                                  const QSet<HotkeyBinding>& hotkeys);
+                                                  const QSet<HotkeyBinding>& hotkeys,
+                                                  const QSet<QString>& excludedPaths = {});
 
 // Returns (path, "Device Name  [path]") for every device that has KEY_VOLUMEUP
 // or KEY_VOLUMEDOWN.

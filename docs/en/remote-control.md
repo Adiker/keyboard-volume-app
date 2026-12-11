@@ -182,6 +182,9 @@ so panels and desktop widgets do not need to poll:
 - `appStopped(string name, string binary)` — a previously known audio
   application disappeared.
 
+During a PulseAudio disconnection, application lifecycle signals are deferred
+until the connection returns and the application list is refreshed.
+
 ## Optional fake MPRIS endpoint
 
 When Settings → Playback progress → **Expose fake MPRIS player endpoint** is
