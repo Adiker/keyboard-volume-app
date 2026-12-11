@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       - name: Run opencode
-        uses: anomalyco/opencode/github@891bb1ba27226896e237752663fa4d9e5067ed1d # v2.4.5
+        uses: anomalyco/opencode/github@9f37636147b5426080bb14cac524cca7ca71f116 # v2.4.6
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         with:

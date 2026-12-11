@@ -117,7 +117,8 @@ bool readNodeProps(PipeWireSession& session, uint32_t nodeId, PipeWireNode* stat
     };
 
     pw_node_add_listener(node, &nodeListener, &nodeEvents, &reader);
-    session.activeProxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    const uint32_t proxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    session.activeProxyId = proxyId;
     session.activeProxyError = false;
     pw_node_enum_params(node, 0, SPA_PARAM_Props, 0, 1, nullptr);
     const bool synced = session.sync(kPwSyncTimeoutMs);
@@ -186,7 +187,8 @@ bool setNodeProps(PipeWireSession& session, uint32_t nodeId, std::optional<doubl
     if (muted) spa_pod_builder_add(&builder, SPA_PROP_mute, SPA_POD_Bool(*muted), 0);
     const auto* param = static_cast<const spa_pod*>(spa_pod_builder_pop(&builder, &frame));
 
-    session.activeProxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    const uint32_t proxyId = pw_proxy_get_id(reinterpret_cast<pw_proxy*>(node));
+    session.activeProxyId = proxyId;
     session.activeProxyError = false;
     bool ok = false;
     if (param && pw_node_set_param(node, SPA_PARAM_Props, 0, param) >= 0)

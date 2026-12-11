@@ -64,8 +64,8 @@ class VolumeController : public QObject
     // Profile-aware routing used by App::activateProfile(). Besides applying
     // the sink, records dynamic app_regex targets so Settings can later clear
     // stale stream-restore overrides when a profile changes or is removed.
-    void setProfileAppSink(const QString& profileId, const QString& appName,
-                           const QString& sinkName);
+    virtual void setProfileAppSink(const QString& profileId, const QString& appName,
+                                   const QString& sinkName);
     QStringList profileRoutedApps(const QString& profileId) const;
 
     // Drop the persisted stream-restore device override for an app so the next
