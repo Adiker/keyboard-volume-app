@@ -148,6 +148,7 @@ class App : public QObject
 
     ~App() override
     {
+        cleanup();
         delete m_osd;
     }
 
@@ -177,6 +178,8 @@ class App : public QObject
 
     void cleanup()
     {
+        if (!m_input || m_cleanedUp) return;
+        m_cleanedUp = true;
         m_input->stop();
         stopWindowTracker();
         m_volumeCtrl->close();
@@ -748,6 +751,7 @@ class App : public QObject
     DbusInterface* m_dbus = nullptr;
     QObject* m_mprisEndpoint = nullptr;
     bool m_mprisRegistered = false;
+    bool m_cleanedUp = false;
 
     WindowTracker* m_windowTracker = nullptr;
     QList<AudioApp> m_appCache;
