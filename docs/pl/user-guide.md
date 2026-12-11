@@ -114,6 +114,9 @@ Niepasujące okno pozostawia ostatni pasujący cel.
 
 Włącz Focus audio ducking w profilu, aby obniżyć wszystkie inne znane aplikacje
 audio do wybranego procentu. Drugie naciśnięcie przywraca zapisane poziomy.
+Dla strumienia PipeWire przywracanie jest pomijane, jeśli nie można bezpiecznie
+rozpoznać pierwotnego strumienia, np. po jego zastąpieniu lub ponownym
+nawiązaniu połączenia z PipeWire. W takiej sytuacji sprawdź głośność aplikacji.
 
 Scena jest nazwanym presetem. Dla każdego celu może ustawiać:
 

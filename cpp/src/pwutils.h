@@ -36,6 +36,7 @@ struct PipeWireNode
     QString mediaClass{};
     QString nodeName{};
     QString objectSerial{};
+    uint64_t connectionGeneration = 0;
     QString clientId{};
     QString mediaName{};
     // PipeWire client identity that owns the stream node.  Some applications
@@ -84,7 +85,9 @@ class PipeWireVolumeBackend
     std::optional<PipeWireNode> readNode(uint32_t nodeId);
 
     bool setVisibleVolume(uint32_t nodeId, double volume, uint32_t channelCount = 2);
-    bool setVisibleChannelVolumes(uint32_t nodeId, const QList<double>& channelVolumes);
+    bool setVisibleChannelVolumes(uint32_t nodeId, const QList<double>& channelVolumes,
+                                  const QString& expectedSerial = {},
+                                  uint64_t expectedGeneration = 0);
     bool restoreVolumeState(uint32_t nodeId, double rawVolume, const QList<double>& channelVolumes);
     bool setMute(uint32_t nodeId, bool muted);
 
