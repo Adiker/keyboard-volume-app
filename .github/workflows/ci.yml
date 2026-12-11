@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ci.yml"
+      - ".clang-tidy"
       - "cpp/**"
       - "pkg/**"
       - "deploy/**"
@@ -15,6 +16,7 @@ on:
       - main
     paths:
       - ".github/workflows/ci.yml"
+      - ".clang-tidy"
       - "cpp/**"
       - "pkg/**"
       - "deploy/**"
@@ -115,6 +117,8 @@ jobs:
           -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DBUILD_TESTING=ON
+          -DENABLE_INPUT_STARTUP_TESTS=ON
+          -DENABLE_PIPEWIRE_INTEGRATION_TESTS=ON
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           -DCMAKE_C_COMPILER=clang
           -DCMAKE_CXX_COMPILER=clang++
@@ -164,6 +168,29 @@ jobs:
               | grep -E '^cpp/(src|tests)/.*\.(cpp|cc|cxx)$' \
               || true
           )
+
+          # A header or configuration change can affect translation units that
+          # are not themselves in the diff. Analyze all configured sources.
+          if git diff --name-only --no-renames "${range}" | \
+              grep -E '^(\.clang-tidy|cpp/(src|tests)/.*\.(h|hh|hpp|hxx))$' >/dev/null; then
+            echo "Clang-tidy config or header changed; analyzing all C++ sources under cpp/src and cpp/tests."
+            mapfile -t files < <(
+              git ls-files 'cpp/src' 'cpp/tests' \
+                | grep -E '^cpp/(src|tests)/.*\.(cpp|cc|cxx)$' \
+                || true
+            )
+          fi
+
+          # LayerShellQt is optional and unavailable on the standard CI runner.
+          # Never feed clang-tidy a source without its actual compilation flags.
+          if ! python3 -c 'import json, os, sys; sys.exit(not any(os.path.realpath(e["file"]) == os.path.realpath("cpp/tests/test_osdwindow_wayland.cpp") for e in json.load(open("cpp/build-tidy/compile_commands.json"))))'; then
+            echo '::warning::Skipping test_osdwindow_wayland.cpp: LayerShellQt target unavailable.'
+            available_files=()
+            for file in "${files[@]}"; do
+              [[ "$file" == 'cpp/tests/test_osdwindow_wayland.cpp' ]] || available_files+=("$file")
+            done
+            files=("${available_files[@]}")
+          fi
 
           if [[ "${#files[@]}" -eq 0 ]]; then
             echo "No changed C++ source files under cpp/src or cpp/tests."
