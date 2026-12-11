@@ -562,6 +562,17 @@ void OSDWindow::applyScaleFonts()
             .arg(qMax(2, scaled(3)));
     for (auto* btn : {m_btnPosUp, m_btnPosDown, m_btnPosLeft, m_btnPosRight})
         if (btn) btn->setStyleSheet(posStyle);
+    if (!m_customCss.isEmpty())
+    {
+        // A widget's own stylesheet outranks inherited selectors even when
+        // the latter are more specific. Move defaults to the root for themes.
+        for (auto* label : {m_labelName, m_labelPct, m_labelTrack, m_labelTime})
+            if (label) label->setStyleSheet({});
+        if (m_controlsRow) m_controlsRow->setStyleSheet({});
+        for (auto* btn : {m_btnPosUp, m_btnPosDown, m_btnPosLeft, m_btnPosRight})
+            if (btn) btn->setStyleSheet({});
+        setStyleSheet(rootStyle + ctrlStyle + posStyle + QLatin1Char('\n') + m_customCss);
+    }
     update();
 }
 
