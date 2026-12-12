@@ -1,3 +1,5 @@
+#include <sys/stat.h>
+#include <QFile>
 #include "logging.h"
 
 #include <QDebug>
@@ -114,4 +116,30 @@ TEST(LoggingTest, FileSinkFiltersRotatesAndIsThreadSafe)
     const QString rotatedText = QString::fromUtf8(rotated.readAll());
     EXPECT_FALSE(rotatedText.contains(QStringLiteral("hidden-debug-message")));
     EXPECT_FALSE(rotatedText.isEmpty());
+}
+TEST(Logging, RotationFailureKeepsFileBounded)
+{
+    QTemporaryDir tmp;
+    LogConfig cfg;
+    cfg.level = LogLevel::Info;
+    cfg.useStderr = false;
+    cfg.filePath = tmp.path() + "/x.log";
+    cfg.maxFileBytes = 100;
+    ASSERT_TRUE(QDir().mkdir(cfg.filePath + ".1"));
+    installLogging(cfg);
+    for (int i = 0; i < 20; i++) qInfo() << "test";
+    shutdownLogging();
+    EXPECT_LT(QFileInfo(cfg.filePath).size(), 200);
+}
+
+TEST(Logging, RejectsFifoLogPath)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    LogConfig cfg;
+    cfg.filePath = tmp.path() + QStringLiteral("/log");
+    ASSERT_EQ(::mkfifo(QFile::encodeName(cfg.filePath).constData(), 0600), 0);
+    installLogging(cfg);
+    shutdownLogging();
+    EXPECT_FALSE(QFileInfo(cfg.filePath + QStringLiteral(".1")).exists());
 }
