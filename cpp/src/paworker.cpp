@@ -567,7 +567,8 @@ void PaWorker::startDuckingFade(QList<DuckingFadeEntry> entries, bool fadingToDu
 void PaWorker::applyDuckingFadeLevels(double progress)
 {
     const double t = std::clamp(progress, 0.0, 1.0);
-    std::optional<QList<pabackend::SinkInputInfo>> currentInputs;
+    QList<pabackend::SinkInputInfo> currentInputs;
+    bool inputsListed = false;
 
     for (DuckingFadeEntry& entry : m_duckingFadeEntries)
     {
@@ -606,9 +607,11 @@ void PaWorker::applyDuckingFadeLevels(double progress)
 
         if (entry.snapshot.pulseInput)
         {
-            if (!currentInputs)
-                currentInputs = contextReady() ? m_backend->listSinkInputs()
-                                               : QList<pabackend::SinkInputInfo>{};
+            if (!inputsListed)
+            {
+                inputsListed = true;
+                if (contextReady()) currentInputs = m_backend->listSinkInputs();
+            }
             const auto& original = *entry.snapshot.pulseInput;
             const auto input = std::ranges::find_if(
                 *currentInputs,
@@ -618,7 +621,7 @@ void PaWorker::applyDuckingFadeLevels(double progress)
                            item.binary == original.binary && item.name == original.name &&
                            item.mediaName == original.mediaName && !item.pipeWireNodeId;
                 });
-            if (input != currentInputs->end())
+            if (input != currentInputs.end())
             {
                 if (!channels.isEmpty())
                     m_backend->setSinkInputChannelVolumes(
