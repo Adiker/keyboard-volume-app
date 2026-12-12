@@ -123,6 +123,9 @@ class App : public QObject
     bool m_startInputDevice = true;
     bool m_startWindowTracker = true;
     bool m_registerDbus = true;
+    bool m_dbusObjectRegistered = false;
+    bool m_dbusServiceRegistered = false;
+    bool m_cleanedUp = false;
     QString m_dbusServiceName = QStringLiteral("org.keyboardvolumeapp");
     QString m_mprisServiceName = QStringLiteral("org.mpris.MediaPlayer2.keyboardvolumeapp");
 
