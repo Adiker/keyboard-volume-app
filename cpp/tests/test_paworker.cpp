@@ -970,6 +970,21 @@ TEST(PaWorkerUnit, RestoreTwoStreamsOnReconnect)
     w.cleanup();
 }
 
+TEST(PaWorkerUnit, LiveServerRejectsWritesToMissingInput)
+{
+    if (!qEnvironmentVariableIsSet("KVA_TEST_LIVE_PULSE")) GTEST_SKIP() << "Requires private PA";
+    auto backend = makeLibPulseBackend();
+    std::atomic<bool> stopping{false};
+    ASSERT_TRUE(backend->connect(stopping, {}));
+    pabackend::SinkInputInfo input;
+    input.index = 12345678;
+    pa_cvolume channels;
+    pa_cvolume_set(&channels, 2, PA_VOLUME_NORM);
+    EXPECT_FALSE(backend->setSinkInputVolume(input, 0.5));
+    EXPECT_FALSE(backend->setSinkInputChannelVolumes(input.index, channels, "test missing input"));
+    EXPECT_FALSE(backend->setSinkInputMute(input.index, true, "test missing input"));
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
