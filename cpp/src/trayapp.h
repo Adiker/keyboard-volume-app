@@ -62,6 +62,7 @@ class TrayApp : public QObject
 
     QSystemTrayIcon* m_tray = nullptr;
     QMenu* m_menu = nullptr;
+    QMenu* m_scenesMenu = nullptr;
     QActionGroup* m_appGroup = nullptr;
     QMap<QString, QAction*> m_appActions;
     QString m_displayedApp;
