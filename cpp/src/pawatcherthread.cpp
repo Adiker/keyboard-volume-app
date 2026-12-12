@@ -13,11 +13,7 @@ PaWatcherThread::~PaWatcherThread()
 void PaWatcherThread::stop()
 {
     m_stopping = true;
-    if (isRunning())
-    {
-        wait(1000);
-        if (isRunning()) terminate();
-    }
+    wait();
 }
 
 void PaWatcherThread::run()
@@ -77,14 +73,30 @@ bool PaWatcherThread::connectOnce()
         pa_context_state_t st = pa_context_get_state(m_ctx);
         if (st == PA_CONTEXT_READY)
         {
-            pa_context_subscribe(m_ctx,
-                                 static_cast<pa_subscription_mask_t>(
-                                     PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SINK |
-                                     PA_SUBSCRIPTION_MASK_SERVER),
-                                 nullptr, nullptr);
+            bool accepted = false;
             pa_context_set_subscribe_callback(m_ctx, subscribeCallback, this);
+            pa_operation* subscription = pa_context_subscribe(
+                m_ctx,
+                static_cast<pa_subscription_mask_t>(PA_SUBSCRIPTION_MASK_SINK_INPUT |
+                                                    PA_SUBSCRIPTION_MASK_SINK |
+                                                    PA_SUBSCRIPTION_MASK_SERVER),
+                [](pa_context*, int success, void* data)
+                { *static_cast<bool*>(data) = success != 0; }, &accepted);
+            if (subscription)
+            {
+                while (!m_stopping && timer.elapsed() < pabackend::PA_CONNECT_TIMEOUT_MS &&
+                       pa_operation_get_state(subscription) == PA_OPERATION_RUNNING)
+                {
+                    pa_threaded_mainloop_unlock(m_mainloop);
+                    msleep(20);
+                    pa_threaded_mainloop_lock(m_mainloop);
+                }
+                if (pa_operation_get_state(subscription) == PA_OPERATION_RUNNING)
+                    pa_operation_cancel(subscription);
+                pa_operation_unref(subscription);
+            }
             pa_threaded_mainloop_unlock(m_mainloop);
-            return true;
+            return accepted && !m_stopping;
         }
         if (!PA_CONTEXT_IS_GOOD(st)) break;
         pa_threaded_mainloop_unlock(m_mainloop);
