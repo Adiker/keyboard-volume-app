@@ -300,11 +300,12 @@ class LibPulseBackend final : public IPaBackend
                                              minVol,
                                              maxVol};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(
+            const bool read = waitForOperation(
                 pa_ext_stream_restore_read(m_ctx, pabackend::streamRestoreReadCallback, &d),
                 "read stream restore volume");
+            const bool wrote = d.write && waitForOperation(d.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (result) return result;
+            if (read && wrote && d.outcome.success) return result;
         }
         return std::nullopt;
     }
@@ -330,11 +331,12 @@ class LibPulseBackend final : public IPaBackend
                                              minVol,
                                              maxVol};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(
+            const bool read = waitForOperation(
                 pa_ext_stream_restore_read(m_ctx, pabackend::streamRestoreReadCallback, &d),
                 "read stream restore absolute volume");
+            const bool wrote = d.write && waitForOperation(d.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (result) return result;
+            if (read && wrote && d.outcome.success) return result;
         }
         return std::nullopt;
     }
@@ -367,7 +369,8 @@ class LibPulseBackend final : public IPaBackend
         {
             QString target;
             pa_cvolume volume;
-            bool wrote = false;
+            pa_operation* write = nullptr;
+            pabackend::OperationOutcome outcome{};
         };
         auto callback =
             [](pa_context* ctx, const pa_ext_stream_restore_info* info, int eol, void* ud)
@@ -376,24 +379,22 @@ class LibPulseBackend final : public IPaBackend
             if (eol || !info || QString::fromUtf8(info->name) != data->target) return;
             pa_ext_stream_restore_info out = *info;
             out.volume = data->volume;
-            pa_operation* op = pa_ext_stream_restore_write(
-                ctx, PA_UPDATE_REPLACE, &out, 1, 1, pabackend::operationDoneCallback, nullptr);
-            if (op)
-            {
-                data->wrote = true;
-                pa_operation_unref(op);
-            }
+            if (data->write) return;
+            data->write =
+                pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
+                                            pabackend::operationOutcomeCallback, &data->outcome);
         };
 
         for (const QString& candidate : candidates)
         {
             ExactVolumeData data{QStringLiteral("sink-input-by-application-name:") + candidate,
-                                 channelVolume, false};
+                                 channelVolume};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(pa_ext_stream_restore_read(m_ctx, callback, &data),
-                             "restore exact stream restore channel volumes");
+            const bool read = waitForOperation(pa_ext_stream_restore_read(m_ctx, callback, &data),
+                                               "restore exact stream restore channel volumes");
+            const bool wrote = data.write && waitForOperation(data.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (data.wrote) return true;
+            if (read && wrote && data.outcome.success) return true;
         }
         return false;
     }
@@ -416,11 +417,12 @@ class LibPulseBackend final : public IPaBackend
                                              nullptr,
                                              &result};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(
+            const bool read = waitForOperation(
                 pa_ext_stream_restore_read(m_ctx, pabackend::streamRestoreReadCallback, &d),
                 "read stream restore mute");
+            const bool wrote = d.write && waitForOperation(d.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (result) return result;
+            if (read && wrote && d.outcome.success) return result;
         }
         return std::nullopt;
     }
@@ -442,11 +444,12 @@ class LibPulseBackend final : public IPaBackend
                                              nullptr,
                                              &result};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(
+            const bool read = waitForOperation(
                 pa_ext_stream_restore_read(m_ctx, pabackend::streamRestoreReadCallback, &d),
                 "read stream restore absolute mute");
+            const bool wrote = d.write && waitForOperation(d.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (result) return result;
+            if (read && wrote && d.outcome.success) return result;
         }
         return std::nullopt;
     }
@@ -460,7 +463,8 @@ class LibPulseBackend final : public IPaBackend
         {
             QString target;
             const char* device;
-            bool wrote = false;
+            pa_operation* write = nullptr;
+            pabackend::OperationOutcome outcome{};
         };
 
         auto cb = [](pa_context* ctx, const pa_ext_stream_restore_info* info, int eol, void* ud)
@@ -470,25 +474,23 @@ class LibPulseBackend final : public IPaBackend
             if (QString::fromUtf8(info->name) != d->target) return;
             pa_ext_stream_restore_info out = *info;
             out.device = d->device;
-            pa_operation* op = pa_ext_stream_restore_write(
-                ctx, PA_UPDATE_REPLACE, &out, 1, 1, pabackend::operationDoneCallback, nullptr);
-            if (op)
-            {
-                d->wrote = true;
-                pa_operation_unref(op);
-            }
+            if (d->write) return;
+            d->write =
+                pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
+                                            pabackend::operationOutcomeCallback, &d->outcome);
         };
 
         bool anyWritten = false;
         for (const QString& candidate : candidates)
         {
             DeviceCbData d{QStringLiteral("sink-input-by-application-name:") + candidate,
-                           sinkBytes.constData(), false};
+                           sinkBytes.constData()};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(pa_ext_stream_restore_read(m_ctx, cb, &d),
-                             "stream restore set device");
+            const bool read = waitForOperation(pa_ext_stream_restore_read(m_ctx, cb, &d),
+                                               "stream restore set device");
+            const bool wrote = d.write && waitForOperation(d.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (d.wrote) anyWritten = true;
+            if (read && wrote && d.outcome.success) anyWritten = true;
         }
         return anyWritten;
     }
@@ -500,7 +502,8 @@ class LibPulseBackend final : public IPaBackend
         struct ClearCbData
         {
             QString target;
-            bool wrote = false;
+            pa_operation* write = nullptr;
+            pabackend::OperationOutcome outcome{};
         };
 
         auto cb = [](pa_context* ctx, const pa_ext_stream_restore_info* info, int eol, void* ud)
@@ -510,24 +513,22 @@ class LibPulseBackend final : public IPaBackend
             if (QString::fromUtf8(info->name) != d->target) return;
             pa_ext_stream_restore_info out = *info;
             out.device = nullptr;
-            pa_operation* op = pa_ext_stream_restore_write(
-                ctx, PA_UPDATE_REPLACE, &out, 1, 1, pabackend::operationDoneCallback, nullptr);
-            if (op)
-            {
-                d->wrote = true;
-                pa_operation_unref(op);
-            }
+            if (d->write) return;
+            d->write =
+                pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
+                                            pabackend::operationOutcomeCallback, &d->outcome);
         };
 
         bool anyWritten = false;
         for (const QString& candidate : candidates)
         {
-            ClearCbData d{QStringLiteral("sink-input-by-application-name:") + candidate, false};
+            ClearCbData d{QStringLiteral("sink-input-by-application-name:") + candidate};
             pa_threaded_mainloop_lock(m_mainloop);
-            waitForOperation(pa_ext_stream_restore_read(m_ctx, cb, &d),
-                             "stream restore clear device");
+            const bool read = waitForOperation(pa_ext_stream_restore_read(m_ctx, cb, &d),
+                                               "stream restore clear device");
+            const bool wrote = d.write && waitForOperation(d.write, "write stream restore");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (d.wrote) anyWritten = true;
+            if (read && wrote && d.outcome.success) anyWritten = true;
         }
         return anyWritten;
     }
