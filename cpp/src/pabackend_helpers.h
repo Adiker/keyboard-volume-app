@@ -78,6 +78,8 @@ struct StreamRestoreCbData
     std::optional<std::pair<bool, double>>* outMute = nullptr;
     double minVol = 0.0;
     double maxVol = 1.0;
+    pa_operation* write = nullptr;
+    OperationOutcome outcome{};
 };
 
 struct StreamRestoreQueryCbData
@@ -101,7 +103,6 @@ struct SinkInfoListCbData
     QList<SinkInfo>* result = nullptr;
 };
 
-void operationDoneCallback(pa_context*, int, void* ud);
 void operationOutcomeCallback(pa_context*, int success, void* ud);
 void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol, void* ud);
 void streamRestoreReadCallback(pa_context* ctx, const pa_ext_stream_restore_info* info, int eol,
