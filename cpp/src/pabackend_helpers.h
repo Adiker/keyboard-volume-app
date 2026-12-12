@@ -39,6 +39,7 @@ struct OperationOutcome
 struct SinkInputInfo
 {
     uint32_t index = PA_INVALID_INDEX;
+    std::optional<uint32_t> sinkIndex;
     QString name;
     QString binary;
     QString mediaName;

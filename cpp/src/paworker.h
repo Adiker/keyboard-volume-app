@@ -133,6 +133,7 @@ class PaWorker : public QObject
     bool contextReady();
     void scheduleReconnect();
     void startWatcher();
+    void schedulePendingApply();
 
     bool sinkInputMatches(const pabackend::SinkInputInfo& input, const QString& appName,
                           const QList<AppAlias>& aliases,
@@ -172,6 +173,7 @@ class PaWorker : public QObject
     bool m_cleanedUp = false;
 
     QTimer* m_refreshTimer = nullptr;
+    QTimer* m_pendingApplyTimer = nullptr;
     QTimer* m_sinkRefreshTimer = nullptr;
     QTimer* m_reconnectTimer = nullptr;
     QTimer* m_duckingFadeTimer = nullptr;

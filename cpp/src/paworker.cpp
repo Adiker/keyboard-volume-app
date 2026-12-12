@@ -77,6 +77,11 @@ void PaWorker::init()
     connect(m_refreshTimer, &QTimer::timeout, this,
             [this]() { doListApps(/*forceRefresh=*/true); });
 
+    m_pendingApplyTimer = new QTimer(this);
+    m_pendingApplyTimer->setSingleShot(true);
+    m_pendingApplyTimer->setInterval(50);
+    connect(m_pendingApplyTimer, &QTimer::timeout, this, &PaWorker::doApplyPending);
+
     // Debounced sink-list refresh on PA sink changes (500ms).
     m_sinkRefreshTimer = new QTimer(this);
     m_sinkRefreshTimer->setSingleShot(true);
@@ -117,6 +122,7 @@ void PaWorker::cleanup()
     {
         m_sinkRefreshTimer->stop();
     }
+    if (m_pendingApplyTimer) m_pendingApplyTimer->stop();
     if (m_duckingFadeTimer)
     {
         m_duckingFadeTimer->stop();
@@ -462,7 +468,12 @@ void PaWorker::setAppVolume(const QString& appName, double targetVolume, double 
     {
         m_appVolumes[appName] = targetVolume;
         m_appMutes[appName] = pipeWireMuted;
-        removePendingVolume(appName);
+        // The Pulse stream can disappear before its native node. Preserve the
+        // explicit request for the next linked stream in that interval.
+        if (m_backend->isPipeWirePulse())
+            parkPendingVolume(appName, targetVolume);
+        else
+            removePendingVolume(appName);
         emit volumeChanged(appName, targetVolume, pipeWireMuted);
         return;
     }
@@ -1145,7 +1156,9 @@ void PaWorker::doApplyPending()
     }
 
     const QList<AppAlias> aliases = currentAliases();
-    const auto inputs = m_backend->listSinkInputs();
+    auto inputs = m_backend->listSinkInputs();
+    if (m_backend->isPipeWirePulse())
+        inputs.removeIf([](const auto& input) { return input.sinkIndex == PA_INVALID_INDEX; });
     QSet<QString> applied;
     QSet<QString> appliedSinks;
 
@@ -1444,6 +1457,15 @@ void PaWorker::scheduleReconnect()
     m_reconnectTimer->start(m_reconnectBackoffMs);
 }
 
+void PaWorker::schedulePendingApply()
+{
+    if (m_stopping || !m_pendingApplyTimer || m_pendingApplyTimer->isActive()) return;
+    QMutexLocker lock(&m_pendingMutex);
+    if (!m_pendingVolumes.isEmpty() || !m_pendingChannelVolumes.isEmpty() ||
+        !m_pendingMutes.isEmpty() || !m_pendingSinks.isEmpty())
+        m_pendingApplyTimer->start();
+}
+
 void PaWorker::startWatcher()
 {
     if (!m_backend) return;
@@ -1451,11 +1473,8 @@ void PaWorker::startWatcher()
         this,
         [this]()
         {
-            if (m_stopping) return;
-            // Use a one-shot timer instead of msleep so the PA thread event loop
-            // stays free to process other queued calls during the 100 ms wait.
-            QTimer::singleShot(100, this, &PaWorker::doApplyPending);
-            if (m_refreshTimer) m_refreshTimer->start();
+            schedulePendingApply();
+            if (!m_stopping && m_refreshTimer) m_refreshTimer->start();
         },
         [this]()
         {
@@ -1467,9 +1486,11 @@ void PaWorker::startWatcher()
         },
         [this]()
         {
+            schedulePendingApply();
             if (!m_stopping && m_refreshTimer) m_refreshTimer->start();
             if (!m_stopping && m_sinkRefreshTimer) m_sinkRefreshTimer->start();
-        });
+        },
+        [this]() { schedulePendingApply(); });
 }
 
 bool PaWorker::sinkInputMatches(const pabackend::SinkInputInfo& input, const QString& appName,
