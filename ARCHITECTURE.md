@@ -334,6 +334,8 @@ inline QString matchBinaryToApp(const QString &binary, const QList<AudioApp> &ap
 
 `volumecontroller.h/cpp` is a thin main-thread Qt facade (`QThread` lifecycle, caches, `QMetaObject::invokeMethod` dispatch). `paworker.h/cpp` implements `PaWorker`, `pawatcherthread.h/cpp` implements `PaWatcherThread`, and `pabackend_helpers.h/cpp` holds shared PA callback data and volume/stream-restore helpers in namespace `pabackend`.
 
+The PulseAudio operation state callback wakes the waiting worker on completion or cancellation. The worker checks for shutdown at most 20 ms apart while waiting and removes the callback under the mainloop lock before the semaphore leaves scope.
+
 All PulseAudio/PipeWire operations run on a dedicated `PaWorker` thread (moved via `moveToThread`). The public API is **async**: `changeVolume`/`toggleMute`/`toggleDucking` post work via `QMetaObject::invokeMethod`; results come back as signals.
 
 `toggleDucking(keepApp, duckVolume)` is manual per-profile Focus Audio: first call snapshots every active or idle stream except `keepApp` independently, including exact visible channel values, and lowers them to `duckVolume`; the next call restores each stream's channels. Snapshot identity survives PulseAudio reconnect and prevents two streams belonging to one app from overwriting each other. If the original representation contained a hidden raw multiplier, the snapshot folds it into the restored visible channels so normalization preserves the former effective gain. Ducking changes only volume, not mute.
