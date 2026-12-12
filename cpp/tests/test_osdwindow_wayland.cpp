@@ -350,6 +350,35 @@ TEST(OSDWindowWayland, VolumeRefreshDuringDragPreservesOverlay)
     EXPECT_TRUE(window.isVisible());
 }
 
+TEST(OSDWindowWayland, SnapFromBottomRight)
+{
+    if (!qEnvironmentVariableIsSet("KVA_TEST_NATIVE_WAYLAND") ||
+        QApplication::platformName() != QStringLiteral("wayland"))
+        GTEST_SKIP() << "Requires a native layer-shell compositor";
+    QTemporaryDir tmp;
+    Config cfg(tmp.path());
+    auto osd = cfg.osd();
+    osd.anchor = QStringLiteral("bottom-right");
+    osd.marginX = 50;
+    osd.marginY = 40;
+    osd.positionControlsEnabled = true;
+    osd.timeoutMs = 60000;
+    cfg.setOsd(osd);
+    g_nativeWayland = true;
+    OSDWindow w(&cfg);
+    w.initLayerShell();
+    w.showVolume(QStringLiteral("app"), .5);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&w));
+    auto* l = LayerShellQt::Window::get(w.windowHandle());
+    ASSERT_NE(l, nullptr);
+    ASSERT_TRUE(l->anchors() & LayerShellQt::Window::AnchorBottom);
+    w.snapUp();
+    QTest::qWait(100);
+    EXPECT_EQ(cfg.osd().anchor, QStringLiteral("custom"));
+    EXPECT_TRUE(l->anchors() & LayerShellQt::Window::AnchorTop);
+    EXPECT_FALSE(l->anchors() & LayerShellQt::Window::AnchorBottom);
+}
+
 int main(int argc, char** argv)
 {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
