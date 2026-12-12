@@ -494,6 +494,13 @@ assert_node_state "ducked stream" kv-duck 1.0 "0.20,0.20"
 "$KVCTL" duck --profile keep
 assert_node_state "duck restore exact channels" kv-duck 1.0 "0.47622,0.63496"
 
+# Isolate the target of the restart scenario from unrelated persistent
+# stream-restore values checked later in this test.
+for app in kv-active kv-inactive kv-pending; do
+    stop_stream "$app"
+    wait_for_no_node "$app"
+done
+
 "$KVCTL" duck --profile keep
 assert_node_state "ducked before reconnect" kv-duck 1.0 "0.20,0.20"
 for app in kv-active kv-inactive kv-pending kv-keep kv-duck; do
