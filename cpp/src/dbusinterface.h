@@ -1,5 +1,6 @@
 #pragma once
 #include "appcycler.h"
+#include "audioapp.h"
 #include "config.h" // Profile
 #include <QElapsedTimer>
 #include <QObject>
