@@ -303,7 +303,7 @@ QString DbusInterface::cycleActiveAppAt(int direction, qint64 nowMs)
         else if (!matchedKey && app.name.compare(m_activeApp, Qt::CaseInsensitive) == 0)
             currentKey = key;
     }
-    const QString next = m_appCycler.step(keys, currentKey, direction, nowMs);
+    QString next = m_appCycler.step(keys, currentKey, direction, nowMs);
     if (next.isEmpty()) return {};
     setActiveAppInternal(next, true);
     if (m_volumeCtrl) m_volumeCtrl->queryVolume(next);
