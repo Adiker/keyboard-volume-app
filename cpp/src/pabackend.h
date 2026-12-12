@@ -29,6 +29,7 @@ class IPaBackend
     virtual void disconnect() = 0;
     virtual bool isReady() = 0;
     virtual bool isPipeWirePulse() const = 0;
+    virtual std::optional<uint32_t> pulseServerCookie() const = 0;
     virtual void startWatcher(QObject* receiver, std::function<void()> onSinkInputAppeared,
                               std::function<void()> onSinkInputRemoved,
                               std::function<void()> onSinkChanged,

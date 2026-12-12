@@ -509,6 +509,7 @@ void PaWorker::restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore,
         contextReady())
         inputs = m_backend->listSinkInputs();
 
+    const auto serverCookie = m_backend->pulseServerCookie();
     for (const DuckingSnapshot& snapshot : restore)
     {
         if (deadline.hasExpired()) break;
@@ -522,21 +523,24 @@ void PaWorker::restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore,
         if (snapshot.pulseInput)
         {
             const auto& original = *snapshot.pulseInput;
+            const bool sameServer = !snapshot.pulseReconnected ||
+                                    (serverCookie && serverCookie == snapshot.pulseServerCookie);
             const auto matches = [&](const pabackend::SinkInputInfo& input)
             {
                 return !input.pipeWireNodeId && samePulseStream(input, original) &&
-                       (snapshot.pulseReconnected ||
-                        (input.index == original.index && input.clientId == original.clientId));
+                       (!sameServer || (input.index == original.index &&
+                                        input.clientIndex == original.clientIndex &&
+                                        input.clientId == original.clientId));
             };
             const auto it = std::ranges::find_if(inputs, matches);
             if (it == inputs.end()) continue;
-            if (snapshot.pulseReconnected &&
-                (std::ranges::count_if(inputs, matches) != 1 ||
-                 std::ranges::count_if(restore,
-                                       [&](const auto& other) {
-                                           return other.pulseInput &&
-                                                  samePulseStream(*other.pulseInput, original);
-                                       }) != 1))
+            if (!sameServer && (std::ranges::count_if(inputs, matches) != 1 ||
+                                std::ranges::count_if(restore,
+                                                      [&](const auto& other) {
+                                                          return other.pulseInput &&
+                                                                 samePulseStream(*other.pulseInput,
+                                                                                 original);
+                                                      }) != 1))
                 continue;
             m_backend->setSinkInputChannelVolumes(it->index, snapshot.pulseChannelVolume,
                                                   "restore exact ducked sink input volume");
@@ -827,7 +831,10 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
                     continue;
             }
             else
+            {
                 entry.pulseInput = input;
+                entry.pulseServerCookie = m_backend->pulseServerCookie();
+            }
             bool hasHiddenMultiplier = false;
             if (node.has_value())
             {

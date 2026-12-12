@@ -96,6 +96,7 @@ void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol,
 
     SinkInputInfo si;
     si.index = info->index;
+    si.clientIndex = info->client;
     si.sinkIndex = info->sink;
     const char* appName = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_NAME);
     const char* mediaName = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_NAME);
@@ -176,6 +177,7 @@ void serverBackendCallback(pa_context*, const pa_server_info* info, void* ud)
     auto* d = static_cast<ServerBackendCbData*>(ud);
     if (!info || !d) return;
     d->serverName = QString::fromUtf8(info->server_name ? info->server_name : "");
+    if (info) d->serverCookie = info->cookie;
 }
 
 void sinkInfoListCallback(pa_context*, const pa_sink_info* info, int eol, void* ud)
