@@ -40,6 +40,7 @@ class FakePaBackend final : public IPaBackend
     bool allowConnect = false;
     bool ready = false;
     bool pipeWirePulse = false;
+    uint32_t serverCookie = 1;
     bool rejectSinkMove = false;
     bool streamRestoreDeviceWriteSucceeds = true;
 
@@ -99,6 +100,11 @@ class FakePaBackend final : public IPaBackend
     bool isPipeWirePulse() const override
     {
         return pipeWirePulse;
+    }
+
+    std::optional<uint32_t> pulseServerCookie() const override
+    {
+        return serverCookie;
     }
 
     void startWatcher(QObject*, std::function<void()> onSinkInputAppeared,
@@ -703,6 +709,7 @@ TEST(PaWorkerUnit, ContextLossInvalidatesDuckingIdsAndReconnectRestoresVolume)
     EXPECT_TRUE(worker.isDuckingActive());
 
     // PA reconnects with a BRAND NEW sink input index (99) for spotify.
+    fake->serverCookie = 2;
     fake->allowConnect = true;
     fake->sinkInputs = {
         makeSinkInput(15, QStringLiteral("Discord"), QStringLiteral("discord"), 0.90, false),
@@ -988,12 +995,34 @@ TEST(PaWorkerUnit, RestoreTwoStreamsOnReconnect)
                      makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
     PaWorker w(std::move(ptr));
     w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.handleContextLost();
+    w.attemptReconnect();
+    EXPECT_NEAR(f->sinkInputs[0].volume, .35, .001);
+    EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);
+    w.cleanup();
+}
+
+TEST(PaWorkerUnit, RestoreDistinctStreamsAfterServerRestart)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(1, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.35),
+                     makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
     f->sinkInputs[0].mediaName = QStringLiteral("music");
     f->sinkInputs[1].mediaName = QStringLiteral("alarm");
     w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
     w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
     w.stepDuckingFadeAt(100);
     w.handleContextLost();
+    f->serverCookie = 2;
+    f->sinkInputs[0].index = 39;
+    f->sinkInputs[1].index = 40;
     w.attemptReconnect();
     EXPECT_NEAR(f->sinkInputs[0].volume, .35, .001);
     EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);

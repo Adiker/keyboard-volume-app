@@ -106,6 +106,7 @@ class PaWorker : public QObject
         uint64_t pipeWireGeneration = 0;
         std::optional<pabackend::SinkInputInfo> pulseInput;
         bool pulseReconnected = false;
+        std::optional<uint32_t> pulseServerCookie;
         QList<double> visibleChannelVolumes;
         pa_cvolume pulseChannelVolume{};
         double volume = 1.0;
