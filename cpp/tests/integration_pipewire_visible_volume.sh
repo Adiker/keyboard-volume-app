@@ -130,12 +130,40 @@ context.objects = [
 ]
 CONF
 
-pipewire >"$TEST_ROOT/pipewire.log" 2>&1 &
-PIPEWIRE_PID=$!
-wireplumber >"$TEST_ROOT/wireplumber.log" 2>&1 &
-WIREPLUMBER_PID=$!
-pipewire-pulse >"$TEST_ROOT/pipewire-pulse.log" 2>&1 &
-PULSE_PID=$!
+mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+cat >"$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/10-kva-fixture.conf" <<'CONF'
+wireplumber.profiles = {
+    main = {
+        hardware.audio = disabled
+        hardware.bluetooth = disabled
+        hardware.video-capture = disabled
+    }
+}
+CONF
+
+start_core()
+{
+    local label=$1
+    pipewire >"$TEST_ROOT/pipewire$label.log" 2>&1 &
+    PIPEWIRE_PID=$!
+    for _ in $(seq 1 120); do
+        if [[ -S $XDG_RUNTIME_DIR/pipewire-0 ]] && pw-cli info 0 >/dev/null 2>&1; then
+            break
+        fi
+        if ! kill -0 "$PIPEWIRE_PID" 2>/dev/null; then
+            echo "PipeWire exited before its core became available" >&2
+            return 1
+        fi
+        sleep 0.05
+    done
+    pw-cli info 0 >/dev/null
+    wireplumber >"$TEST_ROOT/wireplumber$label.log" 2>&1 &
+    WIREPLUMBER_PID=$!
+    pipewire-pulse >"$TEST_ROOT/pipewire-pulse$label.log" 2>&1 &
+    PULSE_PID=$!
+}
+
+start_core ""
 
 for _ in $(seq 1 120); do
     if [[ -S $XDG_RUNTIME_DIR/pulse/native ]] && pactl info >/dev/null 2>&1; then
@@ -545,12 +573,8 @@ PULSE_PID=
 WIREPLUMBER_PID=
 PIPEWIRE_PID=
 
-pipewire >"$TEST_ROOT/pipewire-core-reconnect.log" 2>&1 &
-PIPEWIRE_PID=$!
-wireplumber >"$TEST_ROOT/wireplumber-core-reconnect.log" 2>&1 &
-WIREPLUMBER_PID=$!
-pipewire-pulse >"$TEST_ROOT/pipewire-pulse-core-reconnect.log" 2>&1 &
-PULSE_PID=$!
+start_core "-core-reconnect"
+
 for _ in $(seq 1 120); do
     [[ -S $XDG_RUNTIME_DIR/pulse/native ]] && pactl info >/dev/null 2>&1 && break
     sleep 0.05
