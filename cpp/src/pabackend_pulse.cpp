@@ -119,7 +119,8 @@ class LibPulseBackend final : public IPaBackend
 
     void startWatcher(QObject* receiver, std::function<void()> onSinkInputAppeared,
                       std::function<void()> onSinkInputRemoved, std::function<void()> onSinkChanged,
-                      std::function<void()> onConnectionReady) override
+                      std::function<void()> onConnectionReady,
+                      std::function<void()> onSinkInputChanged) override
     {
         if (m_watcher) return;
 
@@ -135,6 +136,8 @@ class LibPulseBackend final : public IPaBackend
         QObject::connect(m_watcher, &PaWatcherThread::connectionReady, receiver,
                          std::move(onConnectionReady));
 
+        QObject::connect(m_watcher, &PaWatcherThread::sinkInputChanged, receiver,
+                         std::move(onSinkInputChanged));
         m_watcher->start();
     }
 
