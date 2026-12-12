@@ -3,6 +3,7 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QDeadlineTimer>
 #include <QMutexLocker>
 #include <QTimer>
 #include <algorithm>
@@ -121,6 +122,17 @@ void PaWorker::cleanup()
         m_duckingFadeTimer->stop();
     }
 
+    if (m_duckingFading && !m_duckingFadingToDucked)
+    {
+        const auto restore = m_duckingSnapshot;
+        clearDuckingState();
+        // The owner sets m_stopping to interrupt in-flight work. Timers are
+        // stopped now and only this final, bounded restore can issue requests.
+        m_stopping = false;
+        restoreDuckingSnapshot(restore, QDeadlineTimer(1500));
+        m_stopping = true;
+    }
+
     if (m_backend)
     {
         m_backend->stopWatcher();
@@ -145,6 +157,8 @@ void PaWorker::attemptReconnect()
     {
         m_reconnectBackoffMs = 0;
         startWatcher();
+        const auto restore = std::exchange(m_interruptedDuckingRestore, {});
+        restoreDuckingSnapshot(restore);
         doListSinks(/*forceRefresh=*/true);
         doApplyPending();
         doFlushPendingSinkClears();
@@ -160,30 +174,16 @@ void PaWorker::attemptReconnect()
 void PaWorker::handleContextLost()
 {
     if (m_stopping) return;
+    for (DuckingSnapshot& snapshot : m_duckingSnapshot) snapshot.pulseReconnected = true;
     if (m_duckingFading)
     {
         const bool restoring = !m_duckingFadingToDucked;
         stopDuckingFade();
         if (restoring)
         {
-            const QList<DuckingSnapshot> pendingRestore = m_duckingSnapshot;
+            m_interruptedDuckingRestore = m_duckingSnapshot;
             clearDuckingState();
-            for (const DuckingSnapshot& snapshot : pendingRestore)
-            {
-                if (!snapshot.visibleChannelVolumes.isEmpty())
-                    parkPendingChannelVolumes(snapshot.app, snapshot.visibleChannelVolumes);
-                else if (snapshot.pulseChannelVolume.channels > 0)
-                    parkPendingChannelVolumes(snapshot.app, pabackend::channelVolumesFromPulse(
-                                                                snapshot.pulseChannelVolume));
-                else
-                    parkPendingVolume(snapshot.app, snapshot.volume);
-            }
         }
-    }
-    for (DuckingSnapshot& snapshot : m_duckingSnapshot)
-    {
-        snapshot.pipeWireNodeId.reset();
-        snapshot.pulseSinkInputIndex = PA_INVALID_INDEX;
     }
     disconnectContext();
     scheduleReconnect();
@@ -485,103 +485,63 @@ void PaWorker::setAppVolume(const QString& appName, double targetVolume, double 
     emit volumeChanged(appName, targetVolume, m_appMutes.value(appName, false));
 }
 
-void PaWorker::restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore)
+void PaWorker::restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore,
+                                      QDeadlineTimer deadline)
 {
-    const QList<AppAlias> aliases = currentAliases();
-    QList<pabackend::SinkInputInfo> currentInputs;
-    if (contextReady()) currentInputs = m_backend->listSinkInputs();
-    QSet<uint32_t> restoredInputIndexes;
-    QSet<uint32_t> restoredPipeWireNodes;
+    if (restore.isEmpty()) return;
+    auto samePulseStream = [](const pabackend::SinkInputInfo& a, const pabackend::SinkInputInfo& b)
+    { return a.binary == b.binary && a.name == b.name && a.mediaName == b.mediaName; };
+
+    QList<pabackend::SinkInputInfo> inputs;
+    if (std::ranges::any_of(restore,
+                            [](const auto& entry) { return entry.pulseInput.has_value(); }) &&
+        contextReady())
+        inputs = m_backend->listSinkInputs();
 
     for (const DuckingSnapshot& snapshot : restore)
     {
-        bool restored = false;
-        bool identityUnverified = false;
+        if (deadline.hasExpired()) break;
         if (snapshot.pipeWireNodeId)
         {
-            // Do not redirect an old snapshot to a replacement stream, even if
-            // it has the same app name or a recycled PulseAudio index.
-            if (!restoredPipeWireNodes.contains(*snapshot.pipeWireNodeId) &&
-                !snapshot.visibleChannelVolumes.isEmpty() &&
-                m_backend->pwSetVisibleChannelVolumesIfSerial(
-                    *snapshot.pipeWireNodeId, snapshot.visibleChannelVolumes,
-                    snapshot.pipeWireObjectSerial, snapshot.pipeWireGeneration))
-                restoredPipeWireNodes.insert(*snapshot.pipeWireNodeId);
+            m_backend->pwSetVisibleChannelVolumesIfSerial(
+                *snapshot.pipeWireNodeId, snapshot.visibleChannelVolumes,
+                snapshot.pipeWireObjectSerial, snapshot.pipeWireGeneration);
             continue;
         }
-        for (const pabackend::SinkInputInfo& input : std::as_const(currentInputs))
+        if (snapshot.pulseInput)
         {
-            if (restoredInputIndexes.contains(input.index) ||
-                !sinkInputMatches(input, snapshot.app, aliases) ||
-                (snapshot.pulseSinkInputIndex != PA_INVALID_INDEX &&
-                 input.index != snapshot.pulseSinkInputIndex))
+            const auto& original = *snapshot.pulseInput;
+            const auto matches = [&](const pabackend::SinkInputInfo& input)
+            {
+                return !input.pipeWireNodeId && samePulseStream(input, original) &&
+                       (snapshot.pulseReconnected ||
+                        (input.index == original.index && input.clientId == original.clientId));
+            };
+            const auto it = std::ranges::find_if(inputs, matches);
+            if (it == inputs.end()) continue;
+            if (snapshot.pulseReconnected &&
+                (std::ranges::count_if(inputs, matches) != 1 ||
+                 std::ranges::count_if(restore,
+                                       [&](const auto& other) {
+                                           return other.pulseInput &&
+                                                  samePulseStream(*other.pulseInput, original);
+                                       }) != 1))
                 continue;
-            if (input.pipeWireNodeId && !snapshot.visibleChannelVolumes.isEmpty())
-            {
-                const auto node = m_backend->pwReadNode(*input.pipeWireNodeId);
-                if (node)
-                    restored = m_backend->pwSetVisibleChannelVolumesIfSerial(
-                        node->id, snapshot.visibleChannelVolumes, node->objectSerial,
-                        node->connectionGeneration);
-                // Avoid falling back to an unverified recycled index or node.
-                if (!restored)
-                {
-                    identityUnverified = true;
-                    break;
-                }
-            }
-            if (!restored && snapshot.pulseChannelVolume.channels > 0)
-            {
-                restored =
-                    m_backend->setSinkInputChannelVolumes(input.index, snapshot.pulseChannelVolume,
-                                                          "restore exact ducked sink input volume");
-            }
-            if (restored)
-            {
-                restoredInputIndexes.insert(input.index);
-                if (input.pipeWireNodeId) restoredPipeWireNodes.insert(*input.pipeWireNodeId);
-            }
-            break;
+            m_backend->setSinkInputChannelVolumes(it->index, snapshot.pulseChannelVolume,
+                                                  "restore exact ducked sink input volume");
+            continue;
         }
 
-        if (identityUnverified) continue;
-
-        if (!restored && !snapshot.visibleChannelVolumes.isEmpty())
-        {
-            const QList<PipeWireNode> nodes =
-                m_backend->pwFindNodesForApp(snapshot.app, matchCandidatesFor(snapshot.app));
-            for (const PipeWireNode& node : nodes)
-            {
-                const uint32_t expectedNodeId = snapshot.pipeWireNodeId.value_or(node.id);
-                if (restoredPipeWireNodes.contains(node.id) || node.id != expectedNodeId) continue;
-                restored = m_backend->pwSetVisibleChannelVolumesIfSerial(
-                    node.id, snapshot.visibleChannelVolumes, node.objectSerial,
-                    node.connectionGeneration);
-                if (restored)
-                    restoredPipeWireNodes.insert(node.id);
-                else
-                    identityUnverified = true;
-                break;
-            }
-        }
-
-        if (identityUnverified) continue;
-
-        if (!restored && snapshot.pulseChannelVolume.channels > 0 &&
+        // Entries created from the stream-restore database have application
+        // scope from the outset. They do not represent a particular stream.
+        if (snapshot.pulseChannelVolume.channels > 0 &&
             streamRestoreSetChannelVolumes(snapshot.app, snapshot.pulseChannelVolume))
         {
-            restored = true;
             if (m_backend->isPipeWirePulse())
-            {
-                const QList<double> channels =
-                    !snapshot.visibleChannelVolumes.isEmpty()
-                        ? snapshot.visibleChannelVolumes
-                        : pabackend::channelVolumesFromPulse(snapshot.pulseChannelVolume);
-                parkPendingChannelVolumes(snapshot.app, channels);
-            }
+                parkPendingChannelVolumes(snapshot.app, snapshot.visibleChannelVolumes);
         }
-
-        if (!restored) setAppVolume(snapshot.app, snapshot.volume);
+        else
+            setAppVolume(snapshot.app, snapshot.volume);
     }
 }
 
@@ -607,9 +567,7 @@ void PaWorker::startDuckingFade(QList<DuckingFadeEntry> entries, bool fadingToDu
 void PaWorker::applyDuckingFadeLevels(double progress)
 {
     const double t = std::clamp(progress, 0.0, 1.0);
-    const QList<AppAlias> aliases = currentAliases();
-    QList<pabackend::SinkInputInfo> currentInputs;
-    if (contextReady()) currentInputs = m_backend->listSinkInputs();
+    std::optional<QList<pabackend::SinkInputInfo>> currentInputs;
 
     for (DuckingFadeEntry& entry : m_duckingFadeEntries)
     {
@@ -646,38 +604,32 @@ void PaWorker::applyDuckingFadeLevels(double progress)
             continue;
         }
 
-        bool applied = false;
-        for (const pabackend::SinkInputInfo& input : std::as_const(currentInputs))
+        if (entry.snapshot.pulseInput)
         {
-            if (!sinkInputMatches(input, entry.snapshot.app, aliases) ||
-                (entry.snapshot.pulseSinkInputIndex != PA_INVALID_INDEX &&
-                 input.index != entry.snapshot.pulseSinkInputIndex))
-                continue;
-
-            if (input.pipeWireNodeId && !channels.isEmpty())
-            {
-                applied = m_backend->pwSetVisibleChannelVolumes(*input.pipeWireNodeId, channels);
-            }
-            if (!applied)
-            {
-                if (!channels.isEmpty() && input.channelVolume.channels > 0)
+            if (!currentInputs)
+                currentInputs = contextReady() ? m_backend->listSinkInputs()
+                                               : QList<pabackend::SinkInputInfo>{};
+            const auto& original = *entry.snapshot.pulseInput;
+            const auto input = std::ranges::find_if(
+                *currentInputs,
+                [&](const auto& item)
                 {
-                    const pa_cvolume cv = pabackend::pulseVolumeFromChannels(channels);
-                    applied = m_backend->setSinkInputChannelVolumes(input.index, cv,
-                                                                    "ducking fade channel volume");
-                }
+                    return item.index == original.index && item.clientId == original.clientId &&
+                           item.binary == original.binary && item.name == original.name &&
+                           item.mediaName == original.mediaName && !item.pipeWireNodeId;
+                });
+            if (input != currentInputs->end())
+            {
+                if (!channels.isEmpty())
+                    m_backend->setSinkInputChannelVolumes(
+                        input->index, pabackend::pulseVolumeFromChannels(channels),
+                        "ducking fade channel volume");
                 else
-                {
-                    applied = setActiveStreamVisibleVolume(input, vol);
-                }
+                    m_backend->setSinkInputVolume(*input, vol);
             }
-            break;
         }
-
-        if (!applied && t >= 1.0)
-        {
+        else if (t >= 1.0)
             setAppVolume(entry.snapshot.app, vol);
-        }
     }
 }
 
@@ -785,6 +737,13 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
         return;
     }
 
+    if (m_duckingFading && !m_duckingFadingToDucked && !appIdMatches(m_duckingKeepApp, keepApp))
+    {
+        const auto restore = m_duckingSnapshot;
+        clearDuckingState();
+        restoreDuckingSnapshot(restore);
+    }
+
     // Case 2: Currently fading back in → re-duck smoothly from current level,
     // preserving the original pre-duck snapshot.
     if (m_duckingFading && !m_duckingFadingToDucked)
@@ -839,11 +798,19 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
 
             DuckingSnapshot entry;
             entry.app = input.targetName();
-            entry.pulseSinkInputIndex = input.index;
+
             entry.pulseChannelVolume = input.channelVolume;
             entry.volume = input.volume;
 
             if (!node) node = pipeWireStateFor(input);
+            if (m_backend->isPipeWirePulse() && input.pipeWireNodeId)
+            {
+                handledApps.insert(entry.app.toLower());
+                if (!node || node->objectSerial.isEmpty() || node->connectionGeneration == 0)
+                    continue;
+            }
+            else
+                entry.pulseInput = input;
             bool hasHiddenMultiplier = false;
             if (node.has_value())
             {
@@ -884,7 +851,7 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
                         entry.pipeWireObjectSerial, entry.pipeWireGeneration);
                 }
                 else if (!applied)
-                    applied = setActiveStreamVisibleVolume(input, duckVolume);
+                    applied = m_backend->setSinkInputVolume(input, duckVolume);
                 if (applied) snapshot.append(std::move(entry));
             }
         }
@@ -895,7 +862,7 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
     for (const AudioApp& app : std::as_const(m_listCache))
     {
         if (app.name.isEmpty()) continue;
-        if (app.name == keepApp || app.binary == keepApp) continue;
+        if (appIdMatches(app.name, keepApp) || appIdMatches(app.binary, keepApp)) continue;
         if (app.active || handledApps.contains(app.binary.toLower()) ||
             handledApps.contains(app.name.toLower()))
             continue;
@@ -907,6 +874,7 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
             if (handledPipeWireNodes.contains(node.id)) continue;
             handledPipeWireNodes.insert(node.id);
             handledNode = true;
+            if (node.objectSerial.isEmpty() || node.connectionGeneration == 0) continue;
             reportHiddenVolume(app.name, node);
 
             DuckingSnapshot entry;

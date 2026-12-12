@@ -1,4 +1,5 @@
 #include "logging.h"
+#include "regularfile.h"
 
 #include <QDir>
 #include <QFile>
@@ -71,34 +72,44 @@ int syslogPriority(QtMsgType type)
 }
 #endif
 
+void logFileError(LoggingState& state, const char* message)
+{
+    state.file.close();
+    state.config.useStderr = true;
+    const QByteArray path = QFile::encodeName(state.config.filePath);
+    std::fprintf(stderr, "[logging] %s: %s\n", message, path.constData());
+}
+
 void openLogFileUnlocked(LoggingState& state)
 {
     if (state.file.isOpen()) state.file.close();
     if (state.config.filePath.isEmpty()) return;
 
     const QFileInfo info(state.config.filePath);
-    QDir().mkpath(info.absolutePath());
-    state.file.setFileName(state.config.filePath);
-    if (!state.file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-    {
-        const QByteArray err = QStringLiteral("[logging] Cannot open log file %1: %2\n")
-                                   .arg(state.config.filePath, state.file.errorString())
-                                   .toUtf8();
-        (void)std::fwrite(err.constData(), 1, static_cast<size_t>(err.size()), stderr);
-        std::fflush(stderr);
-    }
+    if (!QDir().mkpath(info.absolutePath()) ||
+        !openRegularFile(state.file, state.config.filePath,
+                         QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        logFileError(state, "Cannot open a regular log file");
 }
 
-void rotateLogFileIfNeededUnlocked(LoggingState& state)
+void rotateLogFileIfNeededUnlocked(LoggingState& state, qint64 bytes)
 {
-    if (!state.file.isOpen() || state.config.maxFileBytes <= 0) return;
-    if (state.file.size() < state.config.maxFileBytes) return;
+    if (state.config.maxFileBytes <= 0) return;
+    if (bytes > state.config.maxFileBytes)
+    {
+        logFileError(state, "Log message exceeds file size limit");
+        return;
+    }
+    const auto size = state.file.size();
+    if (size >= 0 && size <= state.config.maxFileBytes - bytes) return;
 
-    const QString path = state.config.filePath;
-    const QString backupPath = path + QStringLiteral(".1");
-    state.file.close();
-    QFile::remove(backupPath);
-    QFile::rename(path, backupPath);
+    const QByteArray path = QFile::encodeName(state.config.filePath);
+    const QByteArray backup = path + ".1";
+    if (size < 0 || std::rename(path.constData(), backup.constData()) != 0)
+    {
+        logFileError(state, "Cannot rotate log file");
+        return;
+    }
     openLogFileUnlocked(state);
 }
 
@@ -123,23 +134,21 @@ void qtLogMessageHandler(QtMsgType type, const QMessageLogContext& context, cons
     }
 #endif
 
-    if (state.config.useStderr)
+    if (state.config.useStderr || state.file.isOpen())
     {
-        const QByteArray utf8 = line.toUtf8();
-        (void)std::fwrite(utf8.constData(), 1, static_cast<size_t>(utf8.size()), stderr);
-        (void)std::fputc('\n', stderr);
-        std::fflush(stderr);
-    }
-
-    if (state.file.isOpen())
-    {
-        rotateLogFileIfNeededUnlocked(state);
+        const QByteArray utf8 = line.toUtf8() + '\n';
         if (state.file.isOpen())
         {
-            const QByteArray utf8 = line.toUtf8();
-            state.file.write(utf8);
-            state.file.write("\n");
-            state.file.flush();
+            rotateLogFileIfNeededUnlocked(state, utf8.size());
+            if (state.file.isOpen() &&
+                (state.file.write(utf8) != utf8.size() || !state.file.flush()))
+                logFileError(state, "Cannot write log file");
+        }
+
+        if (state.config.useStderr)
+        {
+            (void)std::fwrite(utf8.constData(), 1, static_cast<size_t>(utf8.size()), stderr);
+            std::fflush(stderr);
         }
     }
 }

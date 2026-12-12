@@ -953,6 +953,16 @@ void InputHandler::run()
     // Modifier state — tracked per device across grabbed hotkey devices,
     // passive siblings, and independent passive modifier-bearing keyboards.
     QMap<const void*, QSet<int>> heldModifiersByDevice;
+    auto refreshModifiers = [&](EvdevDevice* dev)
+    {
+        QSet<int> pressed;
+        for (int code : {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT})
+            if (libevdev_get_event_value(dev->dev(), EV_KEY, code) != 0) pressed.insert(code);
+        if (pressed.isEmpty())
+            heldModifiersByDevice.remove(dev);
+        else
+            heldModifiersByDevice.insert(dev, std::move(pressed));
+    };
 
     auto registerPollSource = [&](PollSource source) -> bool
     {
@@ -1022,11 +1032,7 @@ void InputHandler::run()
             (void)registerPollSource({PollSource::Type::UinputOutput, dev.get(), uinputFd});
         }
 
-        QSet<int> initialMods;
-        for (int code : {KEY_LEFTCTRL, KEY_RIGHTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT})
-            if (libevdev_get_event_value(dev->dev(), EV_KEY, code) != 0) initialMods.insert(code);
-        if (!initialMods.isEmpty()) heldModifiersByDevice.insert(dev.get(), initialMods);
-
+        refreshModifiers(dev.get());
         const QString devName = QString::fromUtf8(dev->name());
         qDebug() << "[InputHandler] Opened" << path
                  << (dev->uinput() ? "[prepared uinput]" : "[passive]");
@@ -1194,8 +1200,10 @@ void InputHandler::run()
             {
                 if (rc == LIBEVDEV_READ_STATUS_SYNC)
                 {
-                    while (libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_SYNC, &ev) >= 0)
+                    while ((rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_SYNC, &ev)) >= 0)
                         forwardUinputEvent(e, ev);
+                    if (rc != -EAGAIN) break;
+                    refreshModifiers(e);
                     continue;
                 }
 

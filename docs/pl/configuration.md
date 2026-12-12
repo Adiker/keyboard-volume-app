@@ -234,4 +234,4 @@ przeciąganie wewnętrzne i pozycjonowanie z klawiatury. `layout_hotkeys` używa
 tego samego formatu evdev/powiązań względnych.
 
 Przy rzadkich problemach z postępem MPRIS uruchom aplikację z
-`KVA_DEBUG_PROGRESS=1`.
+`KVA_DEBUG_PROGRESS=1` oraz `--log-level debug`.
