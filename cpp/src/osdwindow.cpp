@@ -1342,7 +1342,7 @@ void OSDWindow::finishResize(bool persist)
 
     if (persist)
     {
-        persistResize(finalScale, finalPos);
+        persistResize(finalScale, finalPos, /*keepAnchor=*/false);
         m_previewScale = -1.0;
         applyStyles();
         rescaleAt(finalPos.x(), finalPos.y());
@@ -1420,7 +1420,7 @@ QPoint OSDWindow::clampedResizePos(const QPoint& absPos, int newW, int newH) con
     return {std::clamp(absPos.x(), avail.left(), maxX), std::clamp(absPos.y(), avail.top(), maxY)};
 }
 
-void OSDWindow::persistResize(double scale, const QPoint& absPos)
+void OSDWindow::persistResize(double scale, const QPoint& absPos, bool keepAnchor)
 {
     OsdConfig osd = m_config->osd();
     const QList<QScreen*> screens = QApplication::screens();
@@ -1434,7 +1434,7 @@ void OSDWindow::persistResize(double scale, const QPoint& absPos)
     if (screenIdx < 0 || screenIdx >= screens.size()) screenIdx = 0;
 
     osd.screen = screenIdx;
-    osd.anchor = QStringLiteral("custom");
+    if (!keepAnchor) osd.anchor = QStringLiteral("custom");
     if (screenIdx >= 0 && screenIdx < screens.size())
     {
         const QRect geo = screens[screenIdx]->geometry();
@@ -2014,7 +2014,7 @@ void OSDWindow::stepScale(double delta)
     const QPoint newTopLeft(center.x() - newW / 2, center.y() - newH / 2);
     const QPoint pos = clampedResizePos(newTopLeft, newW, newH);
 
-    persistResize(next, pos);
+    persistResize(next, pos, /*keepAnchor=*/true);
     applyStyles();
     rescaleAt(pos.x(), pos.y());
     restartHideTimerAfterResize();
