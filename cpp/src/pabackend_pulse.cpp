@@ -85,6 +85,7 @@ class LibPulseBackend final : public IPaBackend
 
     void disconnect() override
     {
+        m_pulseServerCookie.reset();
         m_isPipeWirePulse = false;
         if (!m_mainloop) return;
 
@@ -115,6 +116,11 @@ class LibPulseBackend final : public IPaBackend
     bool isPipeWirePulse() const override
     {
         return m_isPipeWirePulse;
+    }
+
+    std::optional<uint32_t> pulseServerCookie() const override
+    {
+        return m_pulseServerCookie;
     }
 
     void startWatcher(QObject* receiver, std::function<void()> onSinkInputAppeared,
@@ -622,9 +628,12 @@ class LibPulseBackend final : public IPaBackend
         if (!isReady()) return;
         pabackend::ServerBackendCbData data;
         pa_threaded_mainloop_lock(m_mainloop);
-        waitForOperation(pa_context_get_server_info(m_ctx, pabackend::serverBackendCallback, &data),
-                         "detect PulseAudio server backend");
+        const bool completed = waitForOperation(
+            pa_context_get_server_info(m_ctx, pabackend::serverBackendCallback, &data),
+            "detect PulseAudio server backend");
         pa_threaded_mainloop_unlock(m_mainloop);
+        if (!completed) return;
+        m_pulseServerCookie = data.serverCookie;
         m_isPipeWirePulse =
             data.serverName.contains(QStringLiteral("PipeWire"), Qt::CaseInsensitive);
     }
@@ -667,6 +676,7 @@ class LibPulseBackend final : public IPaBackend
     pa_context* m_ctx = nullptr;
     PaWatcherThread* m_watcher = nullptr;
     bool m_isPipeWirePulse = false;
+    std::optional<uint32_t> m_pulseServerCookie;
     PipeWireVolumeBackend m_pipeWire;
 };
 
