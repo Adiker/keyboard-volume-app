@@ -1125,3 +1125,29 @@ int main(int argc, char** argv)
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }
+
+TEST(PaWorkerUnit, ShutdownRestoresSteadyAndPartiallyDuckedChannels)
+{
+    for (const int fadeMs : {0, 300})
+    {
+        SCOPED_TRACE(fadeMs);
+        auto backend = std::make_unique<FakePaBackend>();
+        auto* fake = backend.get();
+        fake->allowConnect = true;
+        auto stream = makeSinkInput(20, QStringLiteral("Music"), QStringLiteral("music"), 0.8);
+        stream.channelVolume.values[0] = 3 * PA_VOLUME_NORM / 5;
+        fake->sinkInputs = {stream};
+        PaWorker worker(std::move(backend));
+        worker.init();
+        worker.doToggleDucking(QStringLiteral("voice"), 0.2, fadeMs, 0);
+        if (fadeMs) worker.stepDuckingFadeAt(fadeMs / 2);
+        ASSERT_TRUE(worker.isDuckingActive());
+        worker.requestStop();
+        worker.cleanup();
+        const auto channels = fake->writtenSinkInputChannels.value(20);
+        ASSERT_EQ(channels.size(), 2);
+        EXPECT_NEAR(channels.at(0), 0.6, 1e-3);
+        EXPECT_NEAR(channels.at(1), 0.8, 1e-3);
+        EXPECT_FALSE(worker.isDuckingActive());
+    }
+}
