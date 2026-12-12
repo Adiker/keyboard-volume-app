@@ -125,15 +125,19 @@ void TrayApp::populateAppList()
 
 void TrayApp::populateScenesMenu()
 {
+    // Clearing the parent removes the menu action but keeps its child QMenu.
+    if (m_scenesMenu) m_scenesMenu->clear();
     const auto scenes = m_config->scenes();
     if (scenes.isEmpty()) return;
 
-    QMenu* scenesMenu = m_menu->addMenu(::tr(QStringLiteral("tray.action.apply_scene")));
+    if (!m_scenesMenu) m_scenesMenu = new QMenu(m_menu);
+    m_scenesMenu->setTitle(::tr(QStringLiteral("tray.action.apply_scene")));
+    m_menu->addMenu(m_scenesMenu);
     for (const AudioScene& scene : scenes)
     {
         const QString id = scene.id;
         const QString label = scene.name.isEmpty() ? scene.id : scene.name;
-        QAction* act = scenesMenu->addAction(label);
+        QAction* act = m_scenesMenu->addAction(label);
         connect(act, &QAction::triggered, this, [this, id]() { onApplyScene(id); });
     }
 }
