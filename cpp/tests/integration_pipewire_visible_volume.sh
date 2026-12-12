@@ -589,6 +589,10 @@ assert_node_state "PipeWire core reconnect" kv-active 1.0 "0.61,0.61"
 assert_node_sink kv-active kv_sink_b
 
 # A normal exit while ducking must return both channels to their prior levels.
+# The server may already have replayed 61% before the worker reconnects.
+# Observe a distinct application write before seeding external channel levels.
+"$KVCTL" set volume 53
+assert_node_state "worker ready after reconnect" kv-active 1.0 "0.53,0.53"
 start_stream kv-keep
 wait_for_node kv-keep >/dev/null
 ACTIVE_NODE=$(wait_for_node kv-active)
