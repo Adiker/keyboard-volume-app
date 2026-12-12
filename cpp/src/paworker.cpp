@@ -614,7 +614,7 @@ void PaWorker::applyDuckingFadeLevels(double progress)
             }
             const auto& original = *entry.snapshot.pulseInput;
             const auto input = std::ranges::find_if(
-                *currentInputs,
+                currentInputs,
                 [&](const auto& item)
                 {
                     return item.index == original.index && item.clientId == original.clientId &&
