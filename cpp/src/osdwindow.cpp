@@ -1,3 +1,4 @@
+#include "regularfile.h"
 #include "osdwindow.h"
 #include "config.h"
 #include "i18n.h"
@@ -109,23 +110,19 @@ QString loadCustomOsdCss(const QString& path)
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty()) return {};
 
-    QFile file(trimmed);
-    if (!file.exists())
+    QFile file;
+    if (!openRegularFile(file, trimmed, QIODevice::ReadOnly))
     {
-        qWarning() << "[OSDWindow] Custom CSS file not found:" << trimmed;
+        qWarning() << "[OSDWindow] Cannot open a regular custom CSS file:" << trimmed;
         return {};
     }
-    if (file.size() > kMaxCustomCssBytes)
+    const QByteArray css = file.read(kMaxCustomCssBytes + 1);
+    if (file.error() != QFileDevice::NoError || css.size() > kMaxCustomCssBytes)
     {
-        qWarning() << "[OSDWindow] Custom CSS file exceeds 256 KB limit:" << trimmed;
+        qWarning() << "[OSDWindow] Cannot read custom CSS within 256 KB limit:" << trimmed;
         return {};
     }
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-    {
-        qWarning() << "[OSDWindow] Cannot read custom CSS file:" << trimmed << file.errorString();
-        return {};
-    }
-    return QString::fromUtf8(file.readAll());
+    return QString::fromUtf8(css);
 }
 
 } // namespace
@@ -514,18 +511,6 @@ void OSDWindow::applyScaleFonts()
             .arg(ptPct)
             .arg(ptTrack)
             .arg(ptTime);
-    if (!m_customCss.isEmpty())
-    {
-        rootStyle.append(QLatin1Char('\n'));
-        rootStyle.append(m_customCss);
-    }
-    setStyleSheet(rootStyle);
-    if (QStyle* st = style())
-    {
-        st->unpolish(this);
-        st->polish(this);
-    }
-
     m_labelName->setStyleSheet(
         QStringLiteral("font-size: %2pt; font-weight: bold; color: #%1; background: transparent;")
             .arg(text)
@@ -571,7 +556,13 @@ void OSDWindow::applyScaleFonts()
         if (m_controlsRow) m_controlsRow->setStyleSheet({});
         for (auto* btn : {m_btnPosUp, m_btnPosDown, m_btnPosLeft, m_btnPosRight})
             if (btn) btn->setStyleSheet({});
-        setStyleSheet(rootStyle + ctrlStyle + posStyle + QLatin1Char('\n') + m_customCss);
+        rootStyle += ctrlStyle + posStyle + QLatin1Char('\n') + m_customCss;
+    }
+    setStyleSheet(rootStyle);
+    if (QStyle* st = style())
+    {
+        st->unpolish(this);
+        st->polish(this);
     }
     update();
 }
@@ -1134,6 +1125,7 @@ void OSDWindow::positionWindowDuringResize(int absX, int absY, int w, int h)
             relX = absX - geo.x();
             relY = absY - geo.y();
         }
+        m_lsWindow->setAnchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft);
         m_lsWindow->setMargins(QMargins(relX, relY, 0, 0));
         return;
     }
@@ -1201,7 +1193,7 @@ bool OSDWindow::handleResizeMouseEvent(QObject* obj, QMouseEvent* event)
         const bool openHand = m_positionDragEnabled && m_positionControlsEnabled &&
                               !m_previewMode && edges == EdgeNone &&
                               isMoveDragZone(resizeLocalPos(obj, event)) && !isMoveDragBlocked(obj);
-        updateResizeCursor(obj, openHand ? EdgeNone : edges);
+        updateResizeCursor(obj, edges);
         if (openHand)
         {
             auto* widget = qobject_cast<QWidget*>(obj);
@@ -1441,6 +1433,7 @@ void OSDWindow::persistResize(double scale, const QPoint& absPos)
     if (screenIdx < 0 || screenIdx >= screens.size()) screenIdx = 0;
 
     osd.screen = screenIdx;
+    osd.anchor = QStringLiteral("custom");
     if (screenIdx >= 0 && screenIdx < screens.size())
     {
         const QRect geo = screens[screenIdx]->geometry();
@@ -1982,8 +1975,8 @@ void OSDWindow::snapToScreenEdge(ScreenEdge edge)
     }
 
     auto [x, y] = clampedPos(absX, absY);
-    positionWindow(x, y);
     persistPosition(QPoint(x, y));
+    positionWindow(x, y);
     restartHideTimerAfterResize();
 }
 
