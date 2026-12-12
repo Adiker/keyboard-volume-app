@@ -963,6 +963,22 @@ TEST(PaWorkerUnit, DuckingRestoreDoesNotTrustSerialAfterPipeWireReconnect)
     worker.cleanup();
 }
 
+TEST(PaWorkerUnit, LossDuringEnumeration)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    QSignalSpy stopped(&w, &PaWorker::appStopped);
+    w.init();
+    f->failNextEnumeration = true;
+    w.doListApps(true);
+    ASSERT_FALSE(f->ready);
+    EXPECT_EQ(stopped.count(), 0);
+    w.cleanup();
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);

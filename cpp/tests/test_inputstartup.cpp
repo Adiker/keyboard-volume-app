@@ -635,6 +635,27 @@ TEST(Startup, PollFailureLeavesPhysicalInputUntouched)
     app.handler.stop();
     EXPECT_EQ(grabs, 0);
 }
+TEST(Startup, PlugDuringStartup)
+{
+    reset();
+    ASSERT_EQ(unlink("/dev/input/event2"), 0);
+    Running app;
+    app.handler.startDevice(QStringLiteral("/dev/input/event0"));
+    ASSERT_TRUE(waitFor([] { return creates == 1; }));
+    ASSERT_EQ(mkfifo("/dev/input/event2", 0600), 0);
+    EXPECT_TRUE(waitFor([] { return active() == 2; }, 1400));
+}
+TEST(Startup, PlugAfterStartupControl)
+{
+    reset();
+    ASSERT_EQ(unlink("/dev/input/event2"), 0);
+    Running app;
+    app.handler.startDevice(QStringLiteral("/dev/input/event0"));
+    ASSERT_TRUE(waitFor([] { return active() == 1; }));
+    ASSERT_EQ(mkfifo("/dev/input/event2", 0600), 0);
+    EXPECT_TRUE(waitFor([] { return active() == 2; }, 1400));
+}
+
 int main(int argc, char** argv)
 {
     for (const char* path : {"/dev/input/event0", "/dev/input/event1", "/dev/input/event2"})
