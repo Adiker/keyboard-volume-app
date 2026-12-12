@@ -50,4 +50,5 @@ class WindowTracker : public QThread
     QObject* m_kwinReceiver = nullptr;
     bool m_kwinReceiverRegistered = false;
     std::atomic<bool> m_running{false};
+    int m_ipcWakeFd = -1;
 };

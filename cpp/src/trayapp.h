@@ -19,6 +19,7 @@ class TrayApp : public QObject
   public:
     explicit TrayApp(Config* config, VolumeController* volumeCtrl, InputHandler* inputHandler,
                      QObject* parent = nullptr);
+    ~TrayApp() override;
 
     // Return the name of the currently selected audio app (may be empty).
     QString currentApp() const;

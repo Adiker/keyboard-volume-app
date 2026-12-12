@@ -769,7 +769,8 @@ TEST(InputPoll, DisconnectedEvdevIsRetiredWithoutStoppingOtherSources)
     EXPECT_EQ(epoll_wait(epfd, &event, 1, 50), 0);
     ASSERT_EQ(write(otherPipe[1], "x", 1), 1);
     ASSERT_EQ(epoll_wait(epfd, &event, 1, 100), 1);
-    EXPECT_EQ(event.data.ptr, &sources[2]);
+    const void* ready = event.data.ptr;
+    EXPECT_EQ(ready, &sources[2]);
     close(otherPipe[0]);
     close(otherPipe[1]);
     close(epfd);
@@ -893,7 +894,8 @@ TEST(InputPoll, PruneRetiredPollSourcesRemovesDetachedEntriesWithoutMovingSurviv
     epoll_event ev{};
     ASSERT_EQ(write(p3[1], "x", 1), 1);
     ASSERT_EQ(epoll_wait(epfd, &ev, 1, 100), 1);
-    EXPECT_EQ(ev.data.ptr, survivingPtr);
+    const void* ready = ev.data.ptr;
+    EXPECT_EQ(ready, survivingPtr);
 
     close(epfd);
     close(p1[0]);

@@ -45,14 +45,14 @@ bool probeUnixSocket(const QString& path);
 bool runHyprlandIpc(const QString& cmdSocketPath, const QString& eventSocketPath,
                     const std::atomic<bool>& running,
                     const std::function<void(const QString&)>& emitFocus,
-                    const std::function<void(const QString&)>& emitError);
+                    const std::function<void(const QString&)>& emitError, int wakeFd = -1);
 
 bool runNiriIpc(const QString& socketPath, const std::atomic<bool>& running,
                 const std::function<void(const QString&)>& emitFocus,
-                const std::function<void(const QString&)>& emitError);
+                const std::function<void(const QString&)>& emitError, int wakeFd = -1);
 
 bool runSwayIpc(const QString& socketPath, const std::atomic<bool>& running,
                 const std::function<void(const QString&)>& emitFocus,
-                const std::function<void(const QString&)>& emitError);
+                const std::function<void(const QString&)>& emitError, int wakeFd = -1);
 
 } // namespace windowtracker_ipc

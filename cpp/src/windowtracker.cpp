@@ -1,3 +1,5 @@
+#include <sys/eventfd.h>
+#include <unistd.h>
 #include "windowtracker.h"
 #include "windowtracker_ipc.h"
 
@@ -449,19 +451,22 @@ WindowTracker::WindowTracker(QObject* parent, const QString& serviceName, const 
 WindowTracker::~WindowTracker()
 {
     stop();
+    if (m_ipcWakeFd >= 0) ::close(m_ipcWakeFd);
 }
 
 void WindowTracker::stop()
 {
     m_running = false;
-    if (isRunning())
+    if (m_ipcWakeFd >= 0)
     {
-        wait(2000);
-        if (isRunning())
-        {
-            terminate();
-            wait(1000);
-        }
+        const uint64_t wake = 1;
+        const auto written = ::write(m_ipcWakeFd, &wake, sizeof(wake));
+        Q_UNUSED(written);
+    }
+    if (!wait(2000))
+    {
+        qWarning() << "[WindowTracker] Waiting for backend shutdown";
+        wait();
     }
     if (m_kwinReceiverRegistered)
     {
@@ -472,6 +477,16 @@ void WindowTracker::stop()
 
 void WindowTracker::start()
 {
+    if (isRunning()) return;
+    if (m_ipcWakeFd < 0)
+        m_ipcWakeFd = eventfd(0, static_cast<int>(static_cast<unsigned int>(EFD_NONBLOCK) |
+                                                  static_cast<unsigned int>(EFD_CLOEXEC)));
+    if (m_ipcWakeFd >= 0)
+    {
+        uint64_t wake = 0;
+        const auto drained = ::read(m_ipcWakeFd, &wake, sizeof(wake));
+        Q_UNUSED(drained);
+    }
     if (!m_kwinReceiverRegistered)
     {
         auto bus = QDBusConnection::sessionBus();
@@ -599,21 +614,23 @@ bool WindowTracker::runHyprland()
     return windowtracker_ipc::runHyprlandIpc(
         hyprlandCmdSocketFromEnv(), hyprlandEventSocketFromEnv(), m_running,
         [this](const QString& app) { emit focusedBinaryChanged(app); },
-        [this](const QString& msg) { emit error(msg); });
+        [this](const QString& msg) { emit error(msg); }, m_ipcWakeFd);
 }
 
 bool WindowTracker::runNiri()
 {
     return windowtracker_ipc::runNiriIpc(
-        niriSocketFromEnv(), m_running, [this](const QString& app)
-        { emit focusedBinaryChanged(app); }, [this](const QString& msg) { emit error(msg); });
+        niriSocketFromEnv(), m_running,
+        [this](const QString& app) { emit focusedBinaryChanged(app); },
+        [this](const QString& msg) { emit error(msg); }, m_ipcWakeFd);
 }
 
 bool WindowTracker::runSway()
 {
     return windowtracker_ipc::runSwayIpc(
-        swaySocketFromEnv(/*includeI3Fallback=*/true), m_running, [this](const QString& app)
-        { emit focusedBinaryChanged(app); }, [this](const QString& msg) { emit error(msg); });
+        swaySocketFromEnv(/*includeI3Fallback=*/true), m_running,
+        [this](const QString& app) { emit focusedBinaryChanged(app); },
+        [this](const QString& msg) { emit error(msg); }, m_ipcWakeFd);
 }
 
 bool WindowTracker::runKWinScript()

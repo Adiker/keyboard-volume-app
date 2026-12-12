@@ -7,6 +7,7 @@
 #include "volumecontroller.h"
 
 #include <QElapsedTimer>
+#include <QDeadlineTimer>
 #include <QList>
 #include <QMap>
 #include <QMutex>
@@ -105,7 +106,8 @@ class PaWorker : public QObject
         std::optional<uint32_t> pipeWireNodeId;
         QString pipeWireObjectSerial;
         uint64_t pipeWireGeneration = 0;
-        uint32_t pulseSinkInputIndex = PA_INVALID_INDEX;
+        std::optional<pabackend::SinkInputInfo> pulseInput;
+        bool pulseReconnected = false;
         QList<double> visibleChannelVolumes;
         pa_cvolume pulseChannelVolume{};
         double volume = 1.0;
@@ -122,7 +124,8 @@ class PaWorker : public QObject
         double currentVolume = 1.0;
     };
 
-    void restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore);
+    void restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore,
+                                QDeadlineTimer deadline = QDeadlineTimer::Forever);
     void applyDuckingFadeLevels(double progress);
     void startDuckingFade(QList<DuckingFadeEntry> entries, bool fadingToDucked, int durationMs);
     void stopDuckingFade();
@@ -189,6 +192,7 @@ class PaWorker : public QObject
     QString m_duckingKeepApp;
     double m_duckingTargetVolume = 0.25;
     QList<DuckingSnapshot> m_duckingSnapshot;
+    QList<DuckingSnapshot> m_interruptedDuckingRestore;
     bool m_duckingFading = false;
     bool m_duckingFadingToDucked = false;
     int m_duckingFadeDurationMs = 0;

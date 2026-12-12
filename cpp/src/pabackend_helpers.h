@@ -64,6 +64,7 @@ struct StreamRestoreState
 struct SinkInputListCbData
 {
     QList<SinkInputInfo>* result = nullptr;
+    bool complete = false;
 };
 
 struct StreamRestoreCbData
