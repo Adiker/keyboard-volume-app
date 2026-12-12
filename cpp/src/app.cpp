@@ -540,6 +540,15 @@ void App::initDbus()
             Qt::QueuedConnection);
     connect(m_input, &InputHandler::deviceDisconnected, m_dbus,
             &DbusInterface::notifyDeviceDisconnected, Qt::QueuedConnection);
+    const auto clearFocusTarget = [this](const QString&)
+    {
+        m_autoActiveApp.clear();
+        m_lastActivatedProfileId.clear();
+        m_lastActivatedRouteApp.clear();
+        if (m_mpris) m_mpris->setPreferredApp({});
+    };
+    connect(m_dbus, &DbusInterface::manualAppSelected, this, clearFocusTarget);
+    connect(m_tray, &TrayApp::appChanged, this, clearFocusTarget);
     m_tray->connectDbus(m_dbus);
     connect(m_tray, &TrayApp::settingsChanged, m_dbus, &DbusInterface::reloadProfiles);
     connect(m_tray, &TrayApp::settingsChanged, m_dbus, &DbusInterface::reloadProgressEnabled);

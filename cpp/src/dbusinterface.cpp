@@ -65,6 +65,7 @@ DbusInterface::DbusInterface(Config* config, VolumeController* volumeCtrl, QObje
     connect(m_volumeCtrl, &VolumeController::appsReady, this,
             [this](const QList<AudioApp>& apps)
             {
+                m_cycleApps = apps;
                 QStringList names;
                 names.reserve(apps.size());
                 for (const auto& a : apps) names.append(a.name);
@@ -153,7 +154,11 @@ void DbusInterface::setActiveApp(const QString& name)
 
 void DbusInterface::setActiveAppInternal(const QString& name, bool allowSnapshotApp)
 {
-    if (m_activeApp == name && !m_focusedAppActive) return;
+    if (m_activeApp == name && !m_focusedAppActive)
+    {
+        if (allowSnapshotApp) emit manualAppSelected(name);
+        return;
+    }
     if (!allowSnapshotApp && !m_apps.contains(name) && !m_apps.isEmpty())
     {
         qDebug() << "[DbusInterface] unknown app:" << name;
@@ -280,7 +285,25 @@ void DbusInterface::RefreshApps()
 
 QString DbusInterface::cycleActiveAppAt(int direction, qint64 nowMs)
 {
-    QString next = m_appCycler.step(m_apps, m_activeApp, direction, nowMs);
+    const auto keyFor = [](const AudioApp& app)
+    { return app.binary.isEmpty() ? app.name : app.binary; };
+    QStringList keys;
+    keys.reserve(m_cycleApps.size());
+    QString currentKey = m_activeApp;
+    bool matchedKey = false;
+    for (const AudioApp& app : m_cycleApps)
+    {
+        const QString key = keyFor(app);
+        keys.append(key);
+        if (key.compare(m_activeApp, Qt::CaseInsensitive) == 0)
+        {
+            currentKey = key;
+            matchedKey = true;
+        }
+        else if (!matchedKey && app.name.compare(m_activeApp, Qt::CaseInsensitive) == 0)
+            currentKey = key;
+    }
+    const QString next = m_appCycler.step(keys, currentKey, direction, nowMs);
     if (next.isEmpty()) return {};
     setActiveAppInternal(next, true);
     if (m_volumeCtrl) m_volumeCtrl->queryVolume(next);
