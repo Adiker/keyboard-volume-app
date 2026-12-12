@@ -963,6 +963,18 @@ TEST(OSDWindowCustomCss, StylesLabelWithCustomColor)
     EXPECT_EQ(window.m_labelName->palette().color(QPalette::WindowText), QColor(osd.colorText));
 }
 
+#include <sys/stat.h>
+TEST(OSDWindowTheme, RejectsFifo)
+{
+    QTemporaryDir tmp;
+    Config cfg(tmp.path());
+    auto osd = cfg.osd();
+    osd.customCssPath = tmp.path() + QStringLiteral("/theme.qss");
+    ASSERT_EQ(mkfifo(osd.customCssPath.toUtf8(), 0600), 0);
+    cfg.setOsd(osd);
+    OSDWindow window(&cfg);
+}
+
 int main(int argc, char** argv)
 {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
