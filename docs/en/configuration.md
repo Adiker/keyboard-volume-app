@@ -230,4 +230,4 @@ Set `position_controls_enabled` and its three sub-options to enable OSD arrows,
 interior dragging or keyboard positioning. `layout_hotkeys` uses the same
 evdev/relative-binding representation.
 
-For rare MPRIS progress issues, run the app with `KVA_DEBUG_PROGRESS=1`.
+For rare MPRIS progress issues, run the app with `KVA_DEBUG_PROGRESS=1` and `--log-level debug`.

@@ -188,6 +188,6 @@ needed.
 - If the selected app disappears after an audio-daemon restart, wait for the
   reconnect/backoff to finish; the configured app is retained.
 - If progress metadata needs investigation, start the app with
-  `KVA_DEBUG_PROGRESS=1` to log metadata, position sources and OSD decisions.
+  `KVA_DEBUG_PROGRESS=1` and `--log-level debug` to log metadata, position sources and OSD decisions.
 - If a hotkey cannot be recaptured, unassign it first as described above; the
   running evdev grab intentionally hides it from Qt's key events.
