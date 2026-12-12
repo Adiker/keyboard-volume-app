@@ -377,6 +377,32 @@ TEST(AppWiring, DbusProgressEnabledUpdatesConfigAndOsdWithoutCrash)
     EXPECT_FALSE(progressSpy.last().first().toBool());
 }
 
+TEST(AppWiring, FailedRegistrationDoesNotUnregisterExistingObject)
+{
+    AppHarness first(QStringLiteral("first"), true);
+    auto bus = QDBusConnection::sessionBus();
+    ASSERT_NE(bus.objectRegisteredAt("/org/keyboardvolumeapp"), nullptr);
+    {
+        AppHarness second(QStringLiteral("second"), true);
+    }
+    EXPECT_NE(bus.objectRegisteredAt("/org/keyboardvolumeapp"), nullptr);
+}
+
+TEST(AppWiring, ScopeExitJoinsProductionWorker)
+{
+    for (int i = 0; i < 8; ++i)
+    {
+        QTemporaryDir tmp;
+        App instance(std::make_unique<Config>(tmp.path()));
+        AppInitOptions opts;
+        opts.startInputDevice = false;
+        opts.startWindowTracker = false;
+        opts.registerDbus = false;
+        instance.init(opts);
+        instance.volumeController()->listApps(true);
+    }
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
