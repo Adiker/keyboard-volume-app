@@ -26,6 +26,7 @@ pabackend::SinkInputInfo makeSinkInput(uint32_t index, const QString& name, cons
     si.volume = vol;
     si.muted = muted;
     si.pipeWireNodeId = pwNodeId;
+    if (pwNodeId) si.pipeWireObjectSerial = QStringLiteral("old");
     pa_cvolume_set(&si.channelVolume, 2, static_cast<pa_volume_t>(vol * PA_VOLUME_NORM));
     return si;
 }
@@ -945,6 +946,29 @@ TEST(PaWorkerUnit, ReplacementWhenFirstNodeReadFails)
     replacement.connectionGeneration = 1;
     replacement.mediaClass = QStringLiteral("Stream/Output/Audio");
     f->pwNodes = {replacement};
+    w.stepDuckingFadeAt(100);
+    EXPECT_FALSE(f->writtenPwChannels.contains(99));
+    w.cleanup();
+}
+TEST(PaWorkerUnit, ReplacementAlreadyPresentWhenTakingSnapshot)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->pipeWirePulse = true;
+    f->sinkInputs = {
+        makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    PipeWireNode replacement;
+    replacement.id = 99;
+    replacement.name = QStringLiteral("Other");
+    replacement.binary = QStringLiteral("other");
+    replacement.objectSerial = QStringLiteral("new");
+    replacement.connectionGeneration = 1;
+    replacement.mediaClass = QStringLiteral("Stream/Output/Audio");
+    f->pwNodes = {replacement};
+    w.doToggleDucking(QStringLiteral("discord"), .2, 200, 200);
     w.stepDuckingFadeAt(100);
     EXPECT_FALSE(f->writtenPwChannels.contains(99));
     w.cleanup();

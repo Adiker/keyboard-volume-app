@@ -44,6 +44,7 @@ struct SinkInputInfo
     QString mediaName;
     QString clientId;
     std::optional<uint32_t> pipeWireNodeId;
+    QString pipeWireObjectSerial;
     pa_cvolume channelVolume{};
     double volume = 1.0;
     bool muted = false;

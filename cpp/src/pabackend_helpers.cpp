@@ -96,6 +96,8 @@ void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol,
         pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_PROCESS_BINARY);
     const char* clientId = pa_proplist_gets(info->proplist, "client.id");
     const char* objectId = pa_proplist_gets(info->proplist, "object.id");
+    const char* objectSerial = pa_proplist_gets(info->proplist, "object.serial");
+    if (objectSerial) si.pipeWireObjectSerial = QString::fromUtf8(objectSerial);
 
     si.name = QString::fromUtf8(appName ? appName : (mediaName ? mediaName : "Unknown"));
     si.binary = QString::fromUtf8(processBinary ? processBinary : "");
