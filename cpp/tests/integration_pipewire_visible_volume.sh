@@ -588,8 +588,16 @@ wait_for_node kv-active >/dev/null
 assert_node_state "PipeWire core reconnect" kv-active 1.0 "0.61,0.61"
 assert_node_sink kv-active kv_sink_b
 
-# Exercise a clean shutdown after both restarts and verify the exit status.
+# A normal exit while ducking must return both channels to their prior levels.
+start_stream kv-keep
+wait_for_node kv-keep >/dev/null
+ACTIVE_NODE=$(wait_for_node kv-active)
+pw-cli set-param "$ACTIVE_NODE" Props '{ volume: 1.0, channelVolumes: [ 0.216000, 0.512000 ] }' >/dev/null
+assert_node_state "before exit ducking" kv-active 1.0 "0.60,0.80"
+"$KVCTL" duck --profile keep
+assert_node_state "ducked at exit" kv-active 1.0 "0.20,0.20"
 kill -TERM "$APP_PID"
 wait "$APP_PID"
 APP_PID=
+assert_node_state "shutdown restores channels" kv-active 1.0 "0.60,0.80"
 echo "PipeWire visible-volume integration test passed"
