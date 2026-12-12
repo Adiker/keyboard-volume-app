@@ -992,7 +992,7 @@ bool OSDWindow::handleResizeMouseEvent(QObject* obj, QMouseEvent* event)
         const bool openHand = m_positionDragEnabled && m_positionControlsEnabled &&
                               !m_previewMode && edges == EdgeNone &&
                               isMoveDragZone(resizeLocalPos(obj, event)) && !isMoveDragBlocked(obj);
-        updateResizeCursor(obj, openHand ? EdgeNone : edges);
+        updateResizeCursor(obj, edges);
         if (openHand)
         {
             auto* widget = qobject_cast<QWidget*>(obj);
