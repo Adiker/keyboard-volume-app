@@ -980,8 +980,8 @@ TEST(PaWorkerUnit, RestoreTwoStreamsOnReconnect)
 TEST(PaWorkerUnit, LiveServerRejectsWritesToMissingInput)
 {
     if (!qEnvironmentVariableIsSet("KVA_TEST_LIVE_PULSE")) GTEST_SKIP() << "Requires private PA";
-    auto backend = makeLibPulseBackend();
     std::atomic<bool> stopping{false};
+    auto backend = createLibPulseBackend();
     ASSERT_TRUE(backend->connect(stopping, {}));
     pabackend::SinkInputInfo input;
     input.index = 12345678;
@@ -1006,6 +1006,72 @@ TEST(PaWorkerUnit, LossDuringEnumeration)
     ASSERT_FALSE(f->ready);
     EXPECT_EQ(stopped.count(), 0);
     w.cleanup();
+}
+
+TEST(PaWorkerUnit, AppLifecycleSignalsEmitAfterInitialDiscovery)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->sinkInputs = {
+        makeSinkInput(10, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.80, false)};
+
+    PaWorker worker(std::move(fakePtr));
+    QSignalSpy startedSpy(&worker, &PaWorker::appStarted);
+    QSignalSpy stoppedSpy(&worker, &PaWorker::appStopped);
+
+    // Initial seed must not spam appStarted for already-running apps.
+    worker.init();
+    EXPECT_EQ(startedSpy.count(), 0);
+    EXPECT_EQ(stoppedSpy.count(), 0);
+
+    // Firefox appears -> appStarted("Firefox", "firefox").
+    fake->sinkInputs.append(
+        makeSinkInput(20, QStringLiteral("Firefox"), QStringLiteral("firefox"), 0.70, false));
+    worker.doListApps(/*forceRefresh=*/true);
+    ASSERT_EQ(startedSpy.count(), 1);
+    EXPECT_EQ(startedSpy.first().at(0).toString(), QStringLiteral("Firefox"));
+    EXPECT_EQ(startedSpy.first().at(1).toString(), QStringLiteral("firefox"));
+    EXPECT_EQ(stoppedSpy.count(), 0);
+
+    // Spotify stops -> appStopped("Spotify", "spotify").
+    fake->sinkInputs.removeFirst();
+    worker.doListApps(/*forceRefresh=*/true);
+    ASSERT_EQ(stoppedSpy.count(), 1);
+    EXPECT_EQ(stoppedSpy.first().at(0).toString(), QStringLiteral("Spotify"));
+    EXPECT_EQ(stoppedSpy.first().at(1).toString(), QStringLiteral("spotify"));
+
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, AppLifecycleDoesNotReportStoppedDuringPulseDisconnect)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->sinkInputs = {
+        makeSinkInput(10, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false)};
+    PaWorker worker(std::move(fakePtr));
+    QSignalSpy started(&worker, &PaWorker::appStarted);
+    QSignalSpy stopped(&worker, &PaWorker::appStopped);
+    worker.init();
+
+    fake->allowConnect = false;
+    worker.handleContextLost();
+    EXPECT_EQ(stopped.count(), 0);
+    EXPECT_EQ(started.count(), 0);
+
+    fake->allowConnect = true;
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+    worker.attemptReconnect();
+    EXPECT_EQ(stopped.count(), 0);
+    EXPECT_EQ(started.count(), 0);
+
+    fake->sinkInputs.clear();
+    worker.doListApps(true);
+    ASSERT_EQ(stopped.count(), 1);
+    EXPECT_EQ(stopped.first().at(1).toString(), QStringLiteral("spotify"));
+    worker.cleanup();
 }
 
 int main(int argc, char** argv)
