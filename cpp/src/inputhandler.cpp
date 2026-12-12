@@ -1035,6 +1035,11 @@ void InputHandler::run()
         refreshModifiers(dev.get());
     }
 
+    // Mirrors created early can settle while later nodes are prepared.
+    // Drain pre-grab input without replay, then activate each ready mirror.
+    qint64 startupLedSyncUntilMs = QDateTime::currentMSecsSinceEpoch() + 2000;
+    qint64 nextStartupLedSyncMs = QDateTime::currentMSecsSinceEpoch();
+
     auto syncStartupLedsIfDue = [&]()
     {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
