@@ -157,6 +157,8 @@ void PaWatcherThread::subscribeCallback(pa_context*, pa_subscription_event_type_
             emit self->sinkInputAppeared();
         else if (type == PA_SUBSCRIPTION_EVENT_REMOVE)
             emit self->sinkInputRemoved();
+        else if (type == PA_SUBSCRIPTION_EVENT_CHANGE)
+            emit self->sinkInputChanged();
     }
     else if (facility == PA_SUBSCRIPTION_EVENT_SINK || facility == PA_SUBSCRIPTION_EVENT_SERVER)
     {

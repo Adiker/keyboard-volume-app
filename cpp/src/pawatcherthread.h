@@ -21,6 +21,7 @@ class PaWatcherThread : public QThread
 
   signals:
     void sinkInputAppeared();
+    void sinkInputChanged();
     void sinkInputRemoved();
     void sinkChanged();
     void connectionReady();

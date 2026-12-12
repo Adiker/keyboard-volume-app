@@ -32,7 +32,8 @@ class IPaBackend
     virtual void startWatcher(QObject* receiver, std::function<void()> onSinkInputAppeared,
                               std::function<void()> onSinkInputRemoved,
                               std::function<void()> onSinkChanged,
-                              std::function<void()> onConnectionReady) = 0;
+                              std::function<void()> onConnectionReady,
+                              std::function<void()> onSinkInputChanged) = 0;
     virtual void stopWatcher() = 0;
 
     // PulseAudio sink inputs & sinks

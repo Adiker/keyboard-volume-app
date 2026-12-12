@@ -96,6 +96,7 @@ void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol,
 
     SinkInputInfo si;
     si.index = info->index;
+    si.sinkIndex = info->sink;
     const char* appName = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_NAME);
     const char* mediaName = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_NAME);
     const char* processBinary =
