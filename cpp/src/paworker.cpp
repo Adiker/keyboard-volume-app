@@ -1083,10 +1083,11 @@ void PaWorker::doListApps(bool forceRefresh)
     QSet<QString> activeBinaries;
 
     // 1. Active sink inputs
+    bool pulseComplete = false;
     const bool pulseReady = contextReady();
     if (pulseReady)
     {
-        const auto inputs = m_backend->listSinkInputs();
+        const auto inputs = m_backend->listSinkInputs(&pulseComplete);
         for (const auto& si : inputs)
         {
             if (systemBinaries.contains(si.binary)) continue;
@@ -1161,7 +1162,7 @@ void PaWorker::doListApps(bool forceRefresh)
     // A disconnected PulseAudio context produces a partial list. Preserve the
     // last complete lifecycle snapshot until reconnection instead of reporting
     // every missing stream as stopped.
-    if (pulseReady && m_hasInitialAppList)
+    if (pulseComplete && m_hasInitialAppList)
     {
         for (auto it = nextKnown.cbegin(); it != nextKnown.cend(); ++it)
         {
@@ -1173,7 +1174,7 @@ void PaWorker::doListApps(bool forceRefresh)
             if (!nextKnown.contains(it.key())) emit appStopped(it.value().first, it.value().second);
         }
     }
-    if (pulseReady)
+    if (pulseComplete)
     {
         m_knownApps = std::move(nextKnown);
         m_hasInitialAppList = true;

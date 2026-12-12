@@ -939,9 +939,6 @@ void InputHandler::run()
         emit osdLayoutAction(action);
     };
 
-    const auto candidates = findHotkeyDevices(m_devicePath, hotkeys);
-    qDebug() << "[InputHandler] Device discovery took" << startupTimer.elapsed() << "ms";
-
     std::vector<std::unique_ptr<EvdevDevice>> devices;
     QMap<EvdevDevice*, qint64> mirrorReadyAfter;
     QMap<EvdevDevice*, QPair<QString, QString>> deviceMeta; // dev -> {path, name}
@@ -1056,12 +1053,6 @@ void InputHandler::run()
         hasDetachedDevices = true;
     };
 
-    for (const auto& [path, exclusive] : candidates)
-    {
-        if (!m_running) break;
-        attachDevice(path, exclusive);
-    }
-
     int inotifyFd = -1;
     int inotifyWd = -1;
     if (epfd >= 0)
@@ -1082,6 +1073,14 @@ void InputHandler::run()
                 inotifyWd = -1;
             }
         }
+    }
+
+    const auto candidates = findHotkeyDevices(m_devicePath, hotkeys);
+    qDebug() << "[InputHandler] Device discovery took" << startupTimer.elapsed() << "ms";
+    for (const auto& [path, exclusive] : candidates)
+    {
+        if (!m_running) break;
+        attachDevice(path, exclusive);
     }
 
     if (devices.empty() && inotifyFd < 0)

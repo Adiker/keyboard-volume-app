@@ -147,8 +147,9 @@ class LibPulseBackend final : public IPaBackend
         m_watcher = nullptr;
     }
 
-    QList<pabackend::SinkInputInfo> listSinkInputs() override
+    QList<pabackend::SinkInputInfo> listSinkInputs(bool* complete) override
     {
+        if (complete) *complete = false;
         QList<pabackend::SinkInputInfo> result;
         if (!isReady()) return result;
 
@@ -156,9 +157,10 @@ class LibPulseBackend final : public IPaBackend
         if (m_ctx && pa_context_get_state(m_ctx) == PA_CONTEXT_READY)
         {
             pabackend::SinkInputListCbData d{&result};
-            waitForOperation(
+            const bool finished = waitForOperation(
                 pa_context_get_sink_input_info_list(m_ctx, pabackend::sinkInputListCallback, &d),
                 "list sink inputs");
+            if (complete) *complete = finished && d.complete;
         }
         pa_threaded_mainloop_unlock(m_mainloop);
         return result;

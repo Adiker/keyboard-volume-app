@@ -65,8 +65,8 @@ void App::init(const AppInitOptions& options)
     m_albumArtCache = new AlbumArtCache(this);
 
     connectSignals();
-    initDevice();
     initDbus();
+    initDevice();
     initWindowTracker();
 }
 
