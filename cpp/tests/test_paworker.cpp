@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -725,10 +726,13 @@ TEST(PaWorkerUnit, LiveWatcherCanSubscribeAndStopRepeatedly)
     if (!qEnvironmentVariableIsSet("KVA_TEST_LIVE_PULSE")) GTEST_SKIP() << "Requires private PA";
     for (int i = 0; i < 4; ++i)
     {
+        QSemaphore ready;
         PaWatcherThread watcher;
-        QSignalSpy ready(&watcher, &PaWatcherThread::connectionReady);
+        QObject::connect(
+            &watcher, &PaWatcherThread::connectionReady, &watcher, [&ready] { ready.release(); },
+            Qt::DirectConnection);
         watcher.start();
-        ASSERT_TRUE(ready.count() > 0 || ready.wait(2000));
+        ASSERT_TRUE(ready.tryAcquire(1, 2000));
         watcher.stop();
         EXPECT_FALSE(watcher.isRunning());
     }
