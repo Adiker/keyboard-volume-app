@@ -961,7 +961,7 @@ void InputHandler::run()
         if (pressed.isEmpty())
             heldModifiersByDevice.remove(dev);
         else
-            heldModifiersByDevice.insert(dev, std::move(pressed));
+            heldModifiersByDevice.insert(dev, pressed);
     };
 
     auto registerPollSource = [&](PollSource source) -> bool
