@@ -17,6 +17,7 @@
 #include <QDebug>
 #include <QMessageBox>
 #include <QPixmap>
+#include <utility>
 
 OsdLayoutInputConfig osdLayoutInputFromConfig(const Config* config)
 {
@@ -35,6 +36,7 @@ App::App(std::unique_ptr<Config> config, QObject* parent)
 
 App::~App()
 {
+    cleanup();
     delete m_osd;
 }
 
@@ -72,15 +74,18 @@ void App::init(const AppInitOptions& options)
 
 void App::cleanup()
 {
+    if (!m_initStarted || m_cleanedUp) return;
+    m_cleanedUp = true;
     if (m_input) m_input->stop();
     stopWindowTracker();
     if (m_volumeCtrl) m_volumeCtrl->close();
 
-    if (m_registerDbus)
+    if (m_dbusObjectRegistered || m_dbusServiceRegistered)
     {
         auto bus = QDBusConnection::sessionBus();
-        bus.unregisterObject(QStringLiteral("/org/keyboardvolumeapp"));
-        if (!m_dbusServiceName.isEmpty()) bus.unregisterService(m_dbusServiceName);
+        if (std::exchange(m_dbusServiceRegistered, false)) bus.unregisterService(m_dbusServiceName);
+        if (std::exchange(m_dbusObjectRegistered, false))
+            bus.unregisterObject(QStringLiteral("/org/keyboardvolumeapp"));
     }
     unregisterMprisEndpoint();
 }
@@ -548,12 +553,19 @@ void App::initDbus()
     auto bus = QDBusConnection::sessionBus();
 
     // Custom interface (always active)
-    if (bus.registerObject(QStringLiteral("/org/keyboardvolumeapp"), m_dbus,
-                           QDBusConnection::ExportScriptableSignals |
-                               QDBusConnection::ExportScriptableProperties |
-                               QDBusConnection::ExportScriptableSlots))
+    const auto path = QStringLiteral("/org/keyboardvolumeapp");
+    m_dbusObjectRegistered = bus.registerObject(path, m_dbus,
+                                                QDBusConnection::ExportScriptableSignals |
+                                                    QDBusConnection::ExportScriptableProperties |
+                                                    QDBusConnection::ExportScriptableSlots);
+    if (m_dbusObjectRegistered && !m_dbusServiceName.isEmpty())
     {
-        if (!m_dbusServiceName.isEmpty()) bus.registerService(m_dbusServiceName);
+        m_dbusServiceRegistered = bus.registerService(m_dbusServiceName);
+        if (!m_dbusServiceRegistered)
+        {
+            bus.unregisterObject(path);
+            m_dbusObjectRegistered = false;
+        }
     }
 
     if (m_config->osd().exposeMpris) registerMprisEndpoint();

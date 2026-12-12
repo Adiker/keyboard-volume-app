@@ -2,8 +2,6 @@
 #include "paworker.h"
 
 #include <QDebug>
-#include <QEventLoop>
-#include <QTimer>
 #include <algorithm>
 #include <utility>
 
@@ -69,26 +67,20 @@ void VolumeController::close()
         disconnect(m_worker, nullptr, this, nullptr);
         m_worker->requestStop();
 
-        QEventLoop cleanupLoop;
-        bool cleanupDone = false;
-        connect(m_worker, &PaWorker::cleanupFinished, &cleanupLoop,
-                [&]()
-                {
-                    cleanupDone = true;
-                    cleanupLoop.quit();
-                });
-        QTimer::singleShot(2500, &cleanupLoop, &QEventLoop::quit);
-
-        QMetaObject::invokeMethod(m_worker, "cleanup", Qt::QueuedConnection);
-        cleanupLoop.exec();
-        if (!cleanupDone) qWarning() << "[VolumeController] PA cleanup did not finish in 2.5s";
-
-        m_paThread->quit();
+        // Join after cleanup has run in the owning thread. Never terminate it
+        // while it might still hold a PulseAudio lock or reference Config.
+        QMetaObject::invokeMethod(
+            m_worker,
+            [worker = m_worker, thread = m_paThread]()
+            {
+                worker->cleanup();
+                thread->quit();
+            },
+            Qt::QueuedConnection);
         if (!m_paThread->wait(2000))
         {
-            qWarning() << "[VolumeController] PA thread did not quit in 2s — terminating";
-            m_paThread->terminate();
-            m_paThread->wait(500);
+            qWarning() << "[VolumeController] Waiting for audio cleanup";
+            m_paThread->wait();
         }
         m_paThread = nullptr;
         // m_worker deleted via QThread::finished → deleteLater
