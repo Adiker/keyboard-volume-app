@@ -1,3 +1,4 @@
+#include "pawatcherthread.h"
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
@@ -1096,6 +1097,20 @@ TEST(PaWorkerUnit, AppLifecycleDoesNotReportStoppedDuringPulseDisconnect)
     ASSERT_EQ(stopped.count(), 1);
     EXPECT_EQ(stopped.first().at(1).toString(), QStringLiteral("spotify"));
     worker.cleanup();
+}
+
+TEST(PaWorkerUnit, LiveWatcherCanSubscribeAndStopRepeatedly)
+{
+    if (!qEnvironmentVariableIsSet("KVA_TEST_LIVE_PULSE")) GTEST_SKIP() << "Requires private PA";
+    for (int i = 0; i < 4; ++i)
+    {
+        PaWatcherThread watcher;
+        QSignalSpy ready(&watcher, &PaWatcherThread::connectionReady);
+        watcher.start();
+        ASSERT_TRUE(ready.count() > 0 || ready.wait(2000));
+        watcher.stop();
+        EXPECT_FALSE(watcher.isRunning());
+    }
 }
 
 int main(int argc, char** argv)
