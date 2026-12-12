@@ -36,7 +36,7 @@ class IPaBackend
     virtual void stopWatcher() = 0;
 
     // PulseAudio sink inputs & sinks
-    virtual QList<pabackend::SinkInputInfo> listSinkInputs() = 0;
+    virtual QList<pabackend::SinkInputInfo> listSinkInputs(bool* complete = nullptr) = 0;
     virtual bool setSinkInputVolume(const pabackend::SinkInputInfo& input, double targetVolume) = 0;
     virtual bool setSinkInputChannelVolumes(uint32_t sinkInputIndex,
                                             const pa_cvolume& channelVolume,

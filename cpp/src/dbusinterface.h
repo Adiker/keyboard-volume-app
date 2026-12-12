@@ -172,6 +172,7 @@ class DbusInterface : public QObject
     bool m_muted = false;
     QString m_activeApp;
     QStringList m_apps;
+    QList<AudioApp> m_cycleApps;
     int m_volumeStep = 5;
     bool m_progressEnabled = false;
     bool m_autoProfileSwitch = false;
