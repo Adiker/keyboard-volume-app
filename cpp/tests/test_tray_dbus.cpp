@@ -10,6 +10,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QMenu>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QSystemTrayIcon>
 #include <QTemporaryDir>
@@ -161,6 +162,22 @@ TEST_F(TrayDbusTest, BinaryTargetMatchesDisplayNameWhenAppListWasEmpty)
     EXPECT_TRUE(action(QStringLiteral("Spotify"))->isChecked());
 }
 } // namespace
+
+TEST(TrayOwnership, DestructionReleasesContextMenu)
+{
+    QTemporaryDir tmp;
+    Config config(tmp.path());
+    TestVolumeController volume;
+    QPointer<QMenu> menu;
+    {
+        TrayApp tray(&config, &volume, nullptr);
+        auto* icon = tray.findChild<QSystemTrayIcon*>();
+        ASSERT_NE(icon, nullptr);
+        menu = icon->contextMenu();
+        ASSERT_FALSE(menu.isNull());
+    }
+    EXPECT_TRUE(menu.isNull());
+}
 
 int main(int argc, char** argv)
 {
