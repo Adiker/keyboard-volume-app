@@ -345,6 +345,7 @@ assert_node_sink()
 {
     local app=$1
     local expected_sink=$2
+    local previous_sink=${3:-}
     local status
     for _ in $(seq 1 120); do
         if pactl -f json list sink-inputs | python3 -c '
@@ -352,7 +353,7 @@ import json
 import subprocess
 import sys
 
-app, expected = sys.argv[1:]
+app, expected, previous = sys.argv[1:]
 inputs = json.load(sys.stdin)
 item = next(
     (value for value in inputs
@@ -366,12 +367,12 @@ actual = next(
     (value.get("name") for value in sinks if value.get("index") == item.get("sink")),
     None,
 )
-if actual is None:
+if actual is None or (actual != expected and actual == previous):
     raise SystemExit(75)
 if actual != expected:
     raise SystemExit(f"{app}: expected sink {expected}, got {actual}")
 print(f"{app}: sink={actual}")
-' "$app" "$expected_sink"
+' "$app" "$expected_sink" "$previous_sink"
         then
             return 0
         else
@@ -380,7 +381,8 @@ print(f"{app}: sink={actual}")
         fi
         sleep 0.05
     done
-    echo "$app never linked to a visible PulseAudio sink" >&2
+    echo "$app did not reach the expected PulseAudio sink $expected_sink" >&2
+    pactl list sink-inputs >&2 || true
     return 1
 }
 
@@ -465,10 +467,10 @@ assert_node_state "startup detection is read-only" kv-active 0.25 "1.0,1.0"
 
 "$KVCTL" set sink kv-active kv_sink_b
 assert_node_state "routing does not normalize hidden state" kv-active 0.25 "1.0,1.0"
-assert_node_sink kv-active kv_sink_b
+assert_node_sink kv-active kv_sink_b kv_sink_a
 "$KVCTL" set sink kv-active kv_sink_a
 assert_node_state "second routing remains read-only" kv-active 0.25 "1.0,1.0"
-assert_node_sink kv-active kv_sink_a
+assert_node_sink kv-active kv_sink_a kv_sink_b
 
 "$KVCTL" up
 assert_node_state "relative volume up" kv-active 1.0 "0.68,0.68"
@@ -487,7 +489,7 @@ assert_node_state "refresh is read-only" kv-active 1.0 "0.42,0.42"
 "$KVCTL" set volume 61
 "$KVCTL" set sink kv-active kv_sink_b
 assert_node_state "sink routing preserves volume" kv-active 1.0 "0.61,0.61"
-assert_node_sink kv-active kv_sink_b
+assert_node_sink kv-active kv_sink_b kv_sink_a
 
 start_stream kv-inactive
 wait_for_node kv-inactive >/dev/null
