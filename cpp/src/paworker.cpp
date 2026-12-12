@@ -245,11 +245,12 @@ void PaWorker::doToggleMute(const QString& appName)
 
             int newMute = si.muted ? 0 : 1;
             pa_threaded_mainloop_lock(m_mainloop);
+            pabackend::OperationOutcome outcome;
             pa_operation* op = pa_context_set_sink_input_mute(
-                m_ctx, si.index, newMute, pabackend::operationDoneCallback, this);
+                m_ctx, si.index, newMute, pabackend::operationOutcomeCallback, &outcome);
             const bool completed = waitForOperation(op, "set sink input mute");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (!completed) return;
+            if (!completed || !outcome.success) return;
 
             m_appVolumes[appName] = si.volume;
             m_appMutes[appName] = static_cast<bool>(newMute);
@@ -326,11 +327,13 @@ void PaWorker::setAppMute(const QString& appName, bool targetMuted)
             }
 
             pa_threaded_mainloop_lock(m_mainloop);
-            pa_operation* op = pa_context_set_sink_input_mute(
-                m_ctx, si.index, targetMuted ? 1 : 0, pabackend::operationDoneCallback, this);
+            pabackend::OperationOutcome outcome;
+            pa_operation* op =
+                pa_context_set_sink_input_mute(m_ctx, si.index, targetMuted ? 1 : 0,
+                                               pabackend::operationOutcomeCallback, &outcome);
             const bool completed = waitForOperation(op, "set sink input absolute mute");
             pa_threaded_mainloop_unlock(m_mainloop);
-            if (!completed) return;
+            if (!completed || !outcome.success) return;
 
             m_appVolumes[appName] = si.volume;
             m_appMutes[appName] = targetMuted;
@@ -931,11 +934,13 @@ void PaWorker::doApplyPending()
             bool muteApplied = true;
             if (pendMutes.contains(app))
             {
+                pabackend::OperationOutcome outcome;
                 pa_threaded_mainloop_lock(m_mainloop);
-                muteApplied = waitForOperation(
-                    pa_context_set_sink_input_mute(m_ctx, si.index, pendMutes[app] ? 1 : 0,
-                                                   pabackend::operationDoneCallback, this),
-                    "apply pending exact-volume sink input mute");
+                muteApplied = waitForOperation(pa_context_set_sink_input_mute(
+                                                   m_ctx, si.index, pendMutes[app] ? 1 : 0,
+                                                   pabackend::operationOutcomeCallback, &outcome),
+                                               "apply pending exact-volume sink input mute") &&
+                              outcome.success;
                 pa_threaded_mainloop_unlock(m_mainloop);
             }
             if (volumeApplied && muteApplied) applied.insert(app);
@@ -954,11 +959,13 @@ void PaWorker::doApplyPending()
             bool muteApplied = true;
             if (pendMutes.contains(app))
             {
+                pabackend::OperationOutcome outcome;
                 pa_threaded_mainloop_lock(m_mainloop);
-                muteApplied = waitForOperation(
-                    pa_context_set_sink_input_mute(m_ctx, si.index, pendMutes[app] ? 1 : 0,
-                                                   pabackend::operationDoneCallback, this),
-                    "apply pending sink input mute");
+                muteApplied = waitForOperation(pa_context_set_sink_input_mute(
+                                                   m_ctx, si.index, pendMutes[app] ? 1 : 0,
+                                                   pabackend::operationOutcomeCallback, &outcome),
+                                               "apply pending sink input mute") &&
+                              outcome.success;
                 pa_threaded_mainloop_unlock(m_mainloop);
             }
 
@@ -976,11 +983,14 @@ void PaWorker::doApplyPending()
                 continue; // already handled above
             if (!sinkInputMatches(si, app, aliases)) continue;
 
+            pabackend::OperationOutcome outcome;
             pa_threaded_mainloop_lock(m_mainloop);
-            const bool muteApplied = waitForOperation(
-                pa_context_set_sink_input_mute(m_ctx, si.index, it.value() ? 1 : 0,
-                                               pabackend::operationDoneCallback, this),
-                "apply pending sink input mute only");
+            const bool muteApplied =
+                waitForOperation(pa_context_set_sink_input_mute(m_ctx, si.index, it.value() ? 1 : 0,
+                                                                pabackend::operationOutcomeCallback,
+                                                                &outcome),
+                                 "apply pending sink input mute only") &&
+                outcome.success;
             pa_threaded_mainloop_unlock(m_mainloop);
 
             if (muteApplied) applied.insert(app);
@@ -1376,11 +1386,13 @@ bool PaWorker::setPulseSinkInputVolume(const pabackend::SinkInputInfo& input, do
     pa_cvolume volume;
     const uint8_t channels = std::max<uint8_t>(1, input.channelVolume.channels);
     pa_cvolume_set(&volume, channels, static_cast<pa_volume_t>(targetVolume * PA_VOLUME_NORM));
+    pabackend::OperationOutcome outcome;
     pa_threaded_mainloop_lock(m_mainloop);
-    const bool ok =
-        waitForOperation(pa_context_set_sink_input_volume(m_ctx, input.index, &volume,
-                                                          pabackend::operationDoneCallback, this),
-                         "set sink input visible volume");
+    const bool ok = waitForOperation(pa_context_set_sink_input_volume(
+                                         m_ctx, input.index, &volume,
+                                         pabackend::operationOutcomeCallback, &outcome),
+                                     "set sink input visible volume") &&
+                    outcome.success;
     pa_threaded_mainloop_unlock(m_mainloop);
     return ok;
 }
@@ -1391,11 +1403,13 @@ bool PaWorker::setPulseSinkInputChannelVolumes(uint32_t sinkInputIndex,
 {
     if (!contextReady()) return false;
     pa_cvolume volume = channelVolume;
+    pabackend::OperationOutcome outcome;
     pa_threaded_mainloop_lock(m_mainloop);
-    const bool ok =
-        waitForOperation(pa_context_set_sink_input_volume(m_ctx, sinkInputIndex, &volume,
-                                                          pabackend::operationDoneCallback, this),
-                         operationName);
+    const bool ok = waitForOperation(pa_context_set_sink_input_volume(
+                                         m_ctx, sinkInputIndex, &volume,
+                                         pabackend::operationOutcomeCallback, &outcome),
+                                     operationName) &&
+                    outcome.success;
     pa_threaded_mainloop_unlock(m_mainloop);
     return ok;
 }
