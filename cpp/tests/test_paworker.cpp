@@ -1,3 +1,4 @@
+#include <QTest>
 #include "pawatcherthread.h"
 #include <gtest/gtest.h>
 
@@ -70,6 +71,7 @@ class FakePaBackend final : public IPaBackend
     std::function<void()> onSinkInputRemovedCb;
     std::function<void()> onSinkChangedCb;
     std::function<void()> onConnectionReadyCb;
+    std::function<void()> onSinkInputChangedCb;
 
     bool connect(const std::atomic<bool>&, std::function<void()> onContextLost) override
     {
@@ -101,13 +103,15 @@ class FakePaBackend final : public IPaBackend
 
     void startWatcher(QObject*, std::function<void()> onSinkInputAppeared,
                       std::function<void()> onSinkInputRemoved, std::function<void()> onSinkChanged,
-                      std::function<void()> onConnectionReady) override
+                      std::function<void()> onConnectionReady,
+                      std::function<void()> onSinkInputChanged) override
     {
         ++watcherStarts;
         onSinkInputAppearedCb = std::move(onSinkInputAppeared);
         onSinkInputRemovedCb = std::move(onSinkInputRemoved);
         onSinkChangedCb = std::move(onSinkChanged);
         onConnectionReadyCb = std::move(onConnectionReady);
+        onSinkInputChangedCb = std::move(onSinkInputChanged);
     }
 
     void stopWatcher() override
@@ -1134,6 +1138,40 @@ TEST(PaWorkerUnit, PendingVolumeUsesChannelMapWhenPulseVolumesAreIncomplete)
     worker.doApplyPending();
     ASSERT_EQ(fake->pwNodes[0].channelVolumes.size(), 2);
     EXPECT_NEAR(fake->pwNodes[0].channelVolumes[1], 0.35 * 0.35 * 0.35, 1e-5);
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, PendingVolumeSurvivesUnlinkedStreamAndAppliesOnLinkChange)
+{
+    auto backend = std::make_unique<FakePaBackend>();
+    auto* fake = backend.get();
+    fake->pipeWirePulse = true;
+    fake->allowConnect = true;
+    PaWorker worker(std::move(backend));
+    worker.init();
+
+    PipeWireNode retiring;
+    retiring.id = 98;
+    retiring.binary = QStringLiteral("spotify");
+    retiring.name = QStringLiteral("Spotify");
+    retiring.channelVolumes = {0.343, 0.343};
+    fake->pwNodes = {retiring};
+    worker.setAppVolume(QStringLiteral("spotify"), 0.35);
+    EXPECT_TRUE(worker.hasPendingVolume(QStringLiteral("spotify")));
+
+    auto input =
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.7, false, 99);
+    input.sinkIndex = PA_INVALID_INDEX;
+    fake->sinkInputs = {input};
+    fake->pwNodes[0].id = 99;
+    worker.doApplyPending();
+    EXPECT_FALSE(fake->writtenPwVolumes.contains(99));
+    EXPECT_TRUE(worker.hasPendingVolume(QStringLiteral("spotify")));
+
+    fake->sinkInputs[0].sinkIndex = 42;
+    fake->onSinkInputChangedCb();
+    QTRY_VERIFY(!worker.hasPendingVolume(QStringLiteral("spotify")));
+    EXPECT_DOUBLE_EQ(fake->writtenPwVolumes.value(99), 0.35);
     worker.cleanup();
 }
 
