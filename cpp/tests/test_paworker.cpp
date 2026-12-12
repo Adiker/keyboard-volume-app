@@ -758,7 +758,7 @@ TEST(PaWorkerUnit, DuckingFadeOutRampAndMidRampCancelReversesToOriginal)
     worker.cleanup();
 }
 
-TEST(PaWorkerUnit, DuckingFadeOutCompletesAndFadeInContextLossParksRestore)
+TEST(PaWorkerUnit, DuckingFadeOutCompletesAndFadeInContextLossPreservesRestore)
 {
     auto fakePtr = std::make_unique<FakePaBackend>();
     auto* fake = fakePtr.get();
@@ -786,7 +786,10 @@ TEST(PaWorkerUnit, DuckingFadeOutCompletesAndFadeInContextLossParksRestore)
     fake->allowConnect = false;
     worker.handleContextLost();
     EXPECT_FALSE(worker.isDuckingFading());
-    EXPECT_TRUE(worker.hasPendingChannelVolumes(QStringLiteral("spotify")));
+    EXPECT_FALSE(worker.hasPendingChannelVolumes(QStringLiteral("spotify")));
+    fake->allowConnect = true;
+    worker.attemptReconnect();
+    EXPECT_NEAR(fake->sinkInputs[1].volume, 0.8, 1e-3);
 
     worker.cleanup();
 }
@@ -888,6 +891,83 @@ TEST(PaWorkerUnit, DuckingRestoreDoesNotTrustSerialAfterPipeWireReconnect)
     worker.doToggleDucking(QStringLiteral("discord"), 0.2, 0, 0);
     EXPECT_FALSE(fake->writtenPwChannels.contains(99));
     worker.cleanup();
+}
+
+TEST(PaWorkerUnit, SwitchKeepAppWhileRestoring)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(1, QStringLiteral("Discord"), QStringLiteral("discord"), 0.9),
+                     makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.doToggleDucking(QStringLiteral("spotify"), .2, 100, 200);
+    w.stepDuckingFadeAt(100);
+    EXPECT_NEAR(f->sinkInputs[0].volume, .2, .001);
+    EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);
+    w.cleanup();
+}
+TEST(PaWorkerUnit, ExitDuringRestore)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.requestStop();
+    w.cleanup();
+    EXPECT_NEAR(f->sinkInputs[0].volume, .8, .001);
+}
+TEST(PaWorkerUnit, ReplacementWhenFirstNodeReadFails)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->pipeWirePulse = true;
+    f->sinkInputs = {
+        makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 200, 200);
+    PipeWireNode replacement;
+    replacement.id = 99;
+    replacement.name = QStringLiteral("Other");
+    replacement.binary = QStringLiteral("other");
+    replacement.objectSerial = QStringLiteral("new");
+    replacement.connectionGeneration = 1;
+    replacement.mediaClass = QStringLiteral("Stream/Output/Audio");
+    f->pwNodes = {replacement};
+    w.stepDuckingFadeAt(100);
+    EXPECT_FALSE(f->writtenPwChannels.contains(99));
+    w.cleanup();
+}
+TEST(PaWorkerUnit, RestoreTwoStreamsOnReconnect)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(1, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.35),
+                     makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    f->sinkInputs[0].mediaName = QStringLiteral("music");
+    f->sinkInputs[1].mediaName = QStringLiteral("alarm");
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.handleContextLost();
+    w.attemptReconnect();
+    EXPECT_NEAR(f->sinkInputs[0].volume, .35, .001);
+    EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);
+    w.cleanup();
 }
 
 int main(int argc, char** argv)
