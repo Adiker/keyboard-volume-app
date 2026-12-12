@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QObject>
+#include <QSemaphore>
 #include <QThread>
 #include <algorithm>
 #include <utility>
@@ -625,15 +626,23 @@ class LibPulseBackend final : public IPaBackend
             return false;
         }
 
+        // The loop lock protects callback registration and the lifetime of
+        // the stack semaphore. Wake on completion, polling only for stop.
+        QSemaphore changed;
+        pa_operation_set_state_callback(
+            op, [](pa_operation*, void* data) { static_cast<QSemaphore*>(data)->release(); },
+            &changed);
         QElapsedTimer timer;
         timer.start();
         while (!isStopping() && pa_operation_get_state(op) == PA_OPERATION_RUNNING)
         {
-            if (timer.elapsed() >= timeoutMs) break;
+            const auto remaining = timeoutMs - timer.elapsed();
+            if (remaining <= 0) break;
             pa_threaded_mainloop_unlock(m_mainloop);
-            QThread::msleep(20);
+            changed.tryAcquire(1, static_cast<int>(std::min<qint64>(20, remaining)));
             pa_threaded_mainloop_lock(m_mainloop);
         }
+        pa_operation_set_state_callback(op, nullptr, nullptr);
 
         bool ok = pa_operation_get_state(op) == PA_OPERATION_DONE;
         if (!ok && !isStopping())
