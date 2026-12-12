@@ -171,7 +171,7 @@ void serverBackendCallback(pa_context*, const pa_server_info* info, void* ud)
     auto* d = static_cast<ServerBackendCbData*>(ud);
     if (!info || !d) return;
     d->serverName = QString::fromUtf8(info->server_name ? info->server_name : "");
-    if (info) d->serverCookie = info->cookie;
+    d->serverCookie = info->cookie;
 }
 
 void sinkInfoListCallback(pa_context*, const pa_sink_info* info, int eol, void* ud)
