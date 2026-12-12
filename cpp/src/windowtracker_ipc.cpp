@@ -27,7 +27,7 @@ constexpr char kSwayMagic[6] = {'i', '3', '-', 'i', 'p', 'c'};
 constexpr qsizetype kSwayHeaderSize = 14;
 constexpr uint32_t kMaxSwayPayloadBytes = 16U * 1024U * 1024U;
 
-constexpr qsizetype kMaxEventLineBytes = 16 * 1024 * 1024;
+constexpr qsizetype kMaxEventLineBytes = qsizetype{16} * 1024 * 1024;
 
 class SocketFd
 {
