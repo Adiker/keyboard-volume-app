@@ -616,14 +616,15 @@ void PaWorker::applyDuckingFadeLevels(double progress)
             continue;
         }
 
-        if (entry.snapshot.pulseInput)
+        const auto& pulseInput = entry.snapshot.pulseInput;
+        if (pulseInput.has_value())
         {
             if (!inputsListed)
             {
                 inputsListed = true;
                 if (contextReady()) currentInputs = m_backend->listSinkInputs();
             }
-            const auto& original = *entry.snapshot.pulseInput;
+            const auto& original = *pulseInput;
             const auto input = std::ranges::find_if(
                 currentInputs,
                 [&](const auto& item)
