@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include "windowtracker.h"
 #include "windowtracker_ipc.h"
 
@@ -351,16 +352,19 @@ TEST(WindowTrackerIpcLive, HyprlandSocketStreamsInitialAndLiveFocus)
             if (c >= 0)
             {
                 char req[64];
-                (void)::read(c, req, sizeof(req));
+                EXPECT_GT(::read(c, req, sizeof(req)), 0);
                 const QByteArray resp = R"({"class":"spotify"})";
-                (void)::write(c, resp.constData(), static_cast<size_t>(resp.size()));
+                EXPECT_EQ(
+                    ::send(c, resp.constData(), static_cast<size_t>(resp.size()), MSG_NOSIGNAL),
+                    resp.size());
                 ::close(c);
             }
             const int e = ::accept(evSrv, nullptr, nullptr);
             if (e >= 0)
             {
                 const QByteArray ev = "activewindow>>firefox,Home\n";
-                (void)::write(e, ev.constData(), static_cast<size_t>(ev.size()));
+                EXPECT_EQ(::send(e, ev.constData(), static_cast<size_t>(ev.size()), MSG_NOSIGNAL),
+                          ev.size());
                 usleep(150000);
                 ::close(e);
             }
@@ -401,14 +405,16 @@ TEST(WindowTrackerIpcLive, NiriSocketStreamsEventStreamFocus)
             if (c >= 0)
             {
                 char req[64];
-                (void)::read(c, req, sizeof(req));
+                EXPECT_GT(::read(c, req, sizeof(req)), 0);
                 const QByteArray events =
                     "{\"Ok\":\"Handled\"}\n"
                     "{\"WindowsChanged\":{\"windows\":[{\"id\":1,\"app_id\":\"mpv\",\"is_focused\":"
                     "true},"
                     "{\"id\":2,\"app_id\":\"firefox\",\"is_focused\":false}]}}\n"
                     "{\"WindowFocusChanged\":{\"id\":2}}\n";
-                (void)::write(c, events.constData(), static_cast<size_t>(events.size()));
+                EXPECT_EQ(
+                    ::send(c, events.constData(), static_cast<size_t>(events.size()), MSG_NOSIGNAL),
+                    events.size());
                 usleep(150000);
                 ::close(c);
             }
@@ -447,9 +453,11 @@ TEST(WindowTrackerIpcLive, NiriRejectedSubscriptionReportsFailure)
             if (c >= 0)
             {
                 char request[64];
-                (void)::read(c, request, sizeof(request));
+                EXPECT_GT(::read(c, request, sizeof(request)), 0);
                 const QByteArray reply = "{\"Err\":\"subscription failed\"}\n";
-                (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                EXPECT_EQ(
+                    ::send(c, reply.constData(), static_cast<size_t>(reply.size()), MSG_NOSIGNAL),
+                    reply.size());
                 usleep(150000);
                 ::close(c);
             }
@@ -480,23 +488,28 @@ TEST(WindowTrackerIpcLive, SwaySocketQueriesTreeAndStreamsWindowFocus)
             {
                 char buf[256];
                 // Read GET_TREE header + reply
-                (void)::read(c, buf, 14);
+                EXPECT_GT(::read(c, buf, 14), 0);
                 const QByteArray treeReply = windowtracker_ipc::encodeSwayIpcMessage(
                     windowtracker_ipc::kSwayMsgGetTree,
                     R"({"nodes":[{"focused":true,"app_id":"vlc"}]})");
-                (void)::write(c, treeReply.constData(), static_cast<size_t>(treeReply.size()));
+                EXPECT_EQ(::send(c, treeReply.constData(), static_cast<size_t>(treeReply.size()),
+                                 MSG_NOSIGNAL),
+                          treeReply.size());
 
                 // Read SUBSCRIBE + reply
-                (void)::read(c, buf, sizeof(buf));
+                EXPECT_GT(::read(c, buf, sizeof(buf)), 0);
                 const QByteArray subReply = windowtracker_ipc::encodeSwayIpcMessage(
                     windowtracker_ipc::kSwayMsgSubscribe, R"({"success":true})");
-                (void)::write(c, subReply.constData(), static_cast<size_t>(subReply.size()));
+                EXPECT_EQ(::send(c, subReply.constData(), static_cast<size_t>(subReply.size()),
+                                 MSG_NOSIGNAL),
+                          subReply.size());
 
                 // Emit window focus event
                 const QByteArray ev = windowtracker_ipc::encodeSwayIpcMessage(
                     windowtracker_ipc::kSwayEventWindow,
                     R"({"change":"focus","container":{"app_id":"discord"}})");
-                (void)::write(c, ev.constData(), static_cast<size_t>(ev.size()));
+                EXPECT_EQ(::send(c, ev.constData(), static_cast<size_t>(ev.size()), MSG_NOSIGNAL),
+                          ev.size());
                 usleep(150000);
                 ::close(c);
             }
@@ -535,10 +548,12 @@ TEST(WindowTrackerIpcLive, SwayRejectsMalformedWindowTree)
             if (c >= 0)
             {
                 char header[14];
-                (void)::read(c, header, sizeof(header));
+                EXPECT_GT(::read(c, header, sizeof(header)), 0);
                 const auto reply = windowtracker_ipc::encodeSwayIpcMessage(
                     windowtracker_ipc::kSwayMsgGetTree, QByteArrayLiteral("invalid JSON"));
-                (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                EXPECT_EQ(
+                    ::send(c, reply.constData(), static_cast<size_t>(reply.size()), MSG_NOSIGNAL),
+                    reply.size());
                 ::close(c);
             }
             ::close(srv);
@@ -572,12 +587,16 @@ TEST(WindowTrackerIpcLive, SwayRejectsFailedOrUnexpectedSubscriptionReplies)
                 if (c >= 0)
                 {
                     char buf[256];
-                    (void)::read(c, buf, 14);
+                    EXPECT_GT(::read(c, buf, 14), 0);
                     const auto tree = windowtracker_ipc::encodeSwayIpcMessage(
                         windowtracker_ipc::kSwayMsgGetTree, R"({"nodes":[]})");
-                    (void)::write(c, tree.constData(), static_cast<size_t>(tree.size()));
-                    (void)::read(c, buf, sizeof(buf));
-                    (void)::write(c, reply.constData(), static_cast<size_t>(reply.size()));
+                    EXPECT_EQ(
+                        ::send(c, tree.constData(), static_cast<size_t>(tree.size()), MSG_NOSIGNAL),
+                        tree.size());
+                    EXPECT_GT(::read(c, buf, sizeof(buf)), 0);
+                    EXPECT_EQ(::send(c, reply.constData(), static_cast<size_t>(reply.size()),
+                                     MSG_NOSIGNAL),
+                              reply.size());
                     ::close(c);
                 }
                 ::close(srv);
@@ -634,7 +653,7 @@ TEST(WindowTrackerIpcLive, NiriDisconnectReturnsFalseAndReportsError)
             if (c >= 0)
             {
                 char req[64];
-                (void)::read(c, req, sizeof(req));
+                EXPECT_GT(::read(c, req, sizeof(req)), 0);
                 ::close(c);
             }
             ::close(srv);
@@ -665,15 +684,19 @@ TEST(WindowTrackerIpcLive, SwayDisconnectReturnsFalseAndReportsError)
             if (c >= 0)
             {
                 char buf[256];
-                (void)::read(c, buf, 14);
+                EXPECT_GT(::read(c, buf, 14), 0);
                 const QByteArray treeReply = windowtracker_ipc::encodeSwayIpcMessage(
                     windowtracker_ipc::kSwayMsgGetTree, R"({"nodes":[]})");
-                (void)::write(c, treeReply.constData(), static_cast<size_t>(treeReply.size()));
+                EXPECT_EQ(::send(c, treeReply.constData(), static_cast<size_t>(treeReply.size()),
+                                 MSG_NOSIGNAL),
+                          treeReply.size());
 
-                (void)::read(c, buf, sizeof(buf));
+                EXPECT_GT(::read(c, buf, sizeof(buf)), 0);
                 const QByteArray subReply = windowtracker_ipc::encodeSwayIpcMessage(
                     windowtracker_ipc::kSwayMsgSubscribe, R"({"success":true})");
-                (void)::write(c, subReply.constData(), static_cast<size_t>(subReply.size()));
+                EXPECT_EQ(::send(c, subReply.constData(), static_cast<size_t>(subReply.size()),
+                                 MSG_NOSIGNAL),
+                          subReply.size());
                 ::close(c);
             }
             ::close(srv);
@@ -718,6 +741,49 @@ TEST(WindowTrackerIpcLive, SwayWriteToClosedPeerDoesNotRaiseSigpipe)
 
     EXPECT_FALSE(ok);
     EXPECT_FALSE(errors.isEmpty());
+}
+
+TEST(WindowTrackerIpcLive, FullUnixQueueDoesNotDelayStopOrLeakDescriptors)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QByteArray path = QFile::encodeName(tmp.filePath(QStringLiteral("niri.sock")));
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    ASSERT_LT(path.size(), static_cast<qsizetype>(sizeof(addr.sun_path)));
+    std::memcpy(addr.sun_path, path.constData(), static_cast<size_t>(path.size()) + 1);
+    const int server = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_GE(server, 0);
+    ASSERT_EQ(::bind(server, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)), 0);
+    ASSERT_EQ(::listen(server, 0), 0);
+    const int client = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_GE(client, 0);
+    ASSERT_EQ(::connect(client, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)), 0);
+    const QByteArray oldNiri = qgetenv("NIRI_SOCKET");
+    qputenv("NIRI_SOCKET", path);
+    WindowTracker tracker;
+    const auto count = [] { return QDir(QStringLiteral("/proc/self/fd")).entryList().size(); };
+    qsizetype liveFds = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        tracker.start();
+        QThread::msleep(100);
+        QElapsedTimer timer;
+        timer.start();
+        tracker.stop();
+        EXPECT_LT(timer.elapsed(), 500);
+        EXPECT_FALSE(tracker.isRunning());
+        if (i == 0)
+            liveFds = count();
+        else
+            EXPECT_EQ(count(), liveFds);
+    }
+    if (oldNiri.isNull())
+        qunsetenv("NIRI_SOCKET");
+    else
+        qputenv("NIRI_SOCKET", oldNiri);
+    ::close(client);
+    ::close(server);
 }
 
 int main(int argc, char** argv)
