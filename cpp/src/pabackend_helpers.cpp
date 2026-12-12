@@ -77,11 +77,6 @@ double StreamRestoreState::averageVolume() const
     return static_cast<double>(pa_cvolume_avg(&volume)) / PA_VOLUME_NORM;
 }
 
-void operationDoneCallback(pa_context*, int, void* ud)
-{
-    Q_UNUSED(ud);
-}
-
 void operationOutcomeCallback(pa_context*, int success, void* ud)
 {
     auto* o = static_cast<OperationOutcome*>(ud);
@@ -128,7 +123,7 @@ void streamRestoreReadCallback(pa_context* ctx, const pa_ext_stream_restore_info
                                void* ud)
 {
     auto* d = static_cast<StreamRestoreCbData*>(ud);
-    if (eol || !d) return;
+    if (eol || !d || d->write) return;
     if (!info || QString::fromUtf8(info->name) != d->target) return;
 
     double vol = static_cast<double>(pa_cvolume_avg(&info->volume)) / PA_VOLUME_NORM;
@@ -140,9 +135,8 @@ void streamRestoreReadCallback(pa_context* ctx, const pa_ext_stream_restore_info
         const uint8_t channels = std::max<uint8_t>(1, info->volume.channels);
         pa_cvolume_set(const_cast<pa_cvolume*>(&out.volume), channels,
                        static_cast<pa_volume_t>(newVol * PA_VOLUME_NORM));
-        pa_operation* op = pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
-                                                       operationDoneCallback, nullptr);
-        if (op) pa_operation_unref(op);
+        d->write = pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
+                                               operationOutcomeCallback, &d->outcome);
         if (d->outVol) *d->outVol = newVol;
     }
     else
@@ -150,9 +144,8 @@ void streamRestoreReadCallback(pa_context* ctx, const pa_ext_stream_restore_info
         bool newMuted = d->absoluteVolume ? d->targetMute : !info->mute;
         pa_ext_stream_restore_info out = *info;
         out.mute = newMuted ? 1 : 0;
-        pa_operation* op = pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
-                                                       operationDoneCallback, nullptr);
-        if (op) pa_operation_unref(op);
+        d->write = pa_ext_stream_restore_write(ctx, PA_UPDATE_REPLACE, &out, 1, 1,
+                                               operationOutcomeCallback, &d->outcome);
         if (d->outMute) *d->outMute = std::make_pair(newMuted, vol);
     }
 }
