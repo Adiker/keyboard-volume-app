@@ -362,7 +362,7 @@ class OSDWindow : public QWidget
     double scaleForResize(const QPoint& globalPos) const;
     QPoint anchoredResizePos(int newW, int newH) const;
     QPoint clampedResizePos(const QPoint& absPos, int newW, int newH) const;
-    void persistResize(double scale, const QPoint& absPos);
+    void persistResize(double scale, const QPoint& absPos, bool keepAnchor);
     void persistPosition(const QPoint& absPos);
     void restartHideTimerAfterResize();
 
