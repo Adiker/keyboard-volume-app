@@ -11,9 +11,10 @@
 inline bool openRegularFile(QFile& file, const QString& path, QIODevice::OpenMode mode)
 {
     const bool append = mode.testFlag(QIODevice::Append);
-    const unsigned int access = append ? O_WRONLY | O_APPEND | O_CREAT : O_RDONLY;
+    const auto flag = [](int value) { return static_cast<unsigned int>(value); };
+    const auto access = append ? flag(O_WRONLY) | flag(O_APPEND) | flag(O_CREAT) : flag(O_RDONLY);
     const int fd = ::open(QFile::encodeName(path).constData(),
-                          static_cast<int>(access | O_NONBLOCK | O_CLOEXEC), 0600);
+                          static_cast<int>(access | flag(O_NONBLOCK) | flag(O_CLOEXEC)), 0600);
     if (fd < 0) return false;
 
     struct stat status
