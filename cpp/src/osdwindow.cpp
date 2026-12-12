@@ -1125,7 +1125,8 @@ void OSDWindow::positionWindowDuringResize(int absX, int absY, int w, int h)
             relX = absX - geo.x();
             relY = absY - geo.y();
         }
-        m_lsWindow->setAnchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft);
+        m_lsWindow->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop |
+                                                             LayerShellQt::Window::AnchorLeft));
         m_lsWindow->setMargins(QMargins(relX, relY, 0, 0));
         return;
     }
