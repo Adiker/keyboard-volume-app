@@ -40,6 +40,12 @@ TrayApp::TrayApp(Config* config, VolumeController* volumeCtrl, InputHandler* inp
     m_volumeCtrl->replayHiddenVolumeWarnings();
 }
 
+TrayApp::~TrayApp()
+{
+    m_tray->setContextMenu(nullptr);
+    delete m_menu;
+}
+
 // ─── Menu ─────────────────────────────────────────────────────────────────────
 void TrayApp::buildMenu()
 {
