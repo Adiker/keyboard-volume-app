@@ -128,7 +128,7 @@ void PaWorker::cleanup()
         m_duckingFadeTimer->stop();
     }
 
-    if (m_duckingFading && !m_duckingFadingToDucked)
+    if (m_duckingActive || m_duckingFading)
     {
         const auto restore = m_duckingSnapshot;
         clearDuckingState();
