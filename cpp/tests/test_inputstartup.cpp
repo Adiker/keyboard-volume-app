@@ -273,6 +273,7 @@ extern "C"
         if (rc != sizeof(*ev)) return -EAGAIN;
         ++processed[sources.at(fd).id];
         if (ev->type == EV_KEY) libevdev_set_event_value(dev, ev->type, ev->code, ev->value);
+        if (ev->type == EV_SYN && ev->code == SYN_DROPPED) return LIBEVDEV_READ_STATUS_SYNC;
         return LIBEVDEV_READ_STATUS_SUCCESS;
     }
     int __wrap_libevdev_has_event_pending(libevdev* dev)
@@ -635,6 +636,54 @@ TEST(Startup, PollFailureLeavesPhysicalInputUntouched)
     app.handler.stop();
     EXPECT_EQ(grabs, 0);
 }
+TEST(Startup, PlugDuringStartup)
+{
+    reset();
+    ASSERT_EQ(unlink("/dev/input/event2"), 0);
+    Running app;
+    app.handler.startDevice(QStringLiteral("/dev/input/event0"));
+    ASSERT_TRUE(waitFor([] { return creates == 1; }));
+    ASSERT_EQ(mkfifo("/dev/input/event2", 0600), 0);
+    EXPECT_TRUE(waitFor([] { return active() == 2; }, 1400));
+}
+TEST(Startup, PlugAfterStartupControl)
+{
+    reset();
+    ASSERT_EQ(unlink("/dev/input/event2"), 0);
+    Running app;
+    app.handler.startDevice(QStringLiteral("/dev/input/event0"));
+    ASSERT_TRUE(waitFor([] { return active() == 1; }));
+    ASSERT_EQ(mkfifo("/dev/input/event2", 0600), 0);
+    EXPECT_TRUE(waitFor([] { return active() == 2; }, 1400));
+}
+
+TEST(Startup, RecoversModifierReleaseAfterSync)
+{
+    reset();
+    Running app;
+    Profile p;
+    p.id = QStringLiteral("shift");
+    p.modifiers = {Modifier::Shift};
+    p.hotkeys.volumeUp = KEY_VOLUMEUP;
+    app.handler.setProfiles({p});
+    std::atomic<int> hits{0};
+    QObject::connect(
+        &app.handler, &InputHandler::volume_up, &app.handler, [&](const QString&) { ++hits; },
+        Qt::DirectConnection);
+    app.handler.startDevice(QStringLiteral("/dev/input/event0"));
+    ASSERT_TRUE(waitFor([] { return active() == 2; }));
+    send(1, EV_KEY, KEY_LEFTSHIFT, 1);
+    ASSERT_TRUE(waitFor([] { return processed[1] >= 2; }));
+    send(1, EV_SYN, SYN_DROPPED, 0);
+    send(1, EV_KEY, KEY_LEFTSHIFT, 0);
+    ASSERT_TRUE(waitFor([] { return processed[1] >= 6; }));
+    send(0, EV_KEY, KEY_VOLUMEUP, 1);
+    send(0, EV_KEY, KEY_VOLUMEUP, 0);
+    ASSERT_TRUE(waitFor([] { return processed[0] >= 4; }));
+    app.handler.stop();
+    EXPECT_EQ(hits, 0);
+}
+
 int main(int argc, char** argv)
 {
     for (const char* path : {"/dev/input/event0", "/dev/input/event1", "/dev/input/event2"})
