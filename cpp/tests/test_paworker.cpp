@@ -973,8 +973,8 @@ TEST(PaWorkerUnit, RestoreTwoStreamsOnReconnect)
 TEST(PaWorkerUnit, LiveServerRejectsWritesToMissingInput)
 {
     if (!qEnvironmentVariableIsSet("KVA_TEST_LIVE_PULSE")) GTEST_SKIP() << "Requires private PA";
-    auto backend = makeLibPulseBackend();
     std::atomic<bool> stopping{false};
+    auto backend = createLibPulseBackend();
     ASSERT_TRUE(backend->connect(stopping, {}));
     pabackend::SinkInputInfo input;
     input.index = 12345678;
