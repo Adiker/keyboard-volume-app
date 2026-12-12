@@ -1024,6 +1024,30 @@ TEST(PaWorkerUnit, LiveWatcherCanSubscribeAndStopRepeatedly)
     }
 }
 
+TEST(PaWorkerUnit, PendingVolumeUsesChannelMapWhenPulseVolumesAreIncomplete)
+{
+    auto backend = std::make_unique<FakePaBackend>();
+    auto* fake = backend.get();
+    fake->pipeWirePulse = true;
+    fake->allowConnect = true;
+    PaWorker worker(std::move(backend));
+    worker.init();
+    worker.setAppVolume(QStringLiteral("spotify"), 0.35);
+    auto input =
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.70, false, 99);
+    input.channelMapSize = 2;
+    input.channelVolume.channels = 1;
+    fake->sinkInputs = {input};
+    PipeWireNode node;
+    node.id = 99;
+    node.channelVolumes = {0.343, 0.343};
+    fake->pwNodes = {node};
+    worker.doApplyPending();
+    ASSERT_EQ(fake->pwNodes[0].channelVolumes.size(), 2);
+    EXPECT_NEAR(fake->pwNodes[0].channelVolumes[1], 0.35 * 0.35 * 0.35, 1e-5);
+    worker.cleanup();
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);

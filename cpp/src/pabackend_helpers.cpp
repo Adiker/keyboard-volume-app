@@ -110,6 +110,7 @@ void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol,
         if (ok) si.pipeWireNodeId = id;
     }
     si.channelVolume = info->volume;
+    si.channelMapSize = info->channel_map.channels;
     si.volume = static_cast<double>(pa_cvolume_avg(&info->volume)) / PA_VOLUME_NORM;
     si.muted = info->mute != 0;
     d->result->append(si);

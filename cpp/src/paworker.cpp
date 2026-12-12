@@ -1189,7 +1189,8 @@ void PaWorker::doApplyPending()
             if (!sinkInputMatches(si, app, aliases)) continue;
 
             QList<double> channels = it.value();
-            const int streamChannels = std::max<int>(1, si.channelVolume.channels);
+            const int streamChannels =
+                std::max({1, int(si.channelMapSize), int(si.channelVolume.channels)});
             if (channels.size() != streamChannels)
             {
                 const double average = std::accumulate(channels.cbegin(), channels.cend(), 0.0) /
@@ -1499,7 +1500,10 @@ bool PaWorker::setActiveStreamVisibleVolume(const pabackend::SinkInputInfo& inpu
 {
     if (m_backend->isPipeWirePulse() && input.pipeWireNodeId)
     {
-        const uint32_t channels = std::max<uint32_t>(1, input.channelVolume.channels);
+        // A newly created stream can expose fewer volume values than channels
+        // before PulseAudio has published its initial channel volumes.
+        const uint32_t channels = std::max(input.channelMapSize, input.channelVolume.channels);
+        if (channels == 0) return false;
         return m_backend->pwSetVisibleVolume(*input.pipeWireNodeId, targetVolume, channels);
     }
     return m_backend->setSinkInputVolume(input, targetVolume);
