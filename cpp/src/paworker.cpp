@@ -806,7 +806,9 @@ void PaWorker::doToggleDucking(const QString& keepApp, double duckVolume, int fa
             if (m_backend->isPipeWirePulse() && input.pipeWireNodeId)
             {
                 handledApps.insert(entry.app.toLower());
-                if (!node || node->objectSerial.isEmpty() || node->connectionGeneration == 0)
+                if (!node || input.pipeWireObjectSerial.isEmpty() ||
+                    node->objectSerial != input.pipeWireObjectSerial ||
+                    node->connectionGeneration == 0)
                     continue;
             }
             else

@@ -11,9 +11,9 @@
 inline bool openRegularFile(QFile& file, const QString& path, QIODevice::OpenMode mode)
 {
     const bool append = mode.testFlag(QIODevice::Append);
-    const int access = append ? O_WRONLY | O_APPEND | O_CREAT : O_RDONLY;
-    const int fd =
-        ::open(QFile::encodeName(path).constData(), access | O_NONBLOCK | O_CLOEXEC, 0600);
+    const unsigned int access = append ? O_WRONLY | O_APPEND | O_CREAT : O_RDONLY;
+    const int fd = ::open(QFile::encodeName(path).constData(),
+                          static_cast<int>(access | O_NONBLOCK | O_CLOEXEC), 0600);
     if (fd < 0) return false;
 
     struct stat status
