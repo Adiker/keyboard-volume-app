@@ -46,6 +46,7 @@ struct SinkInputInfo
     std::optional<uint32_t> pipeWireNodeId;
     QString pipeWireObjectSerial;
     pa_cvolume channelVolume{};
+    uint8_t channelMapSize = 0;
     double volume = 1.0;
     bool muted = false;
 
