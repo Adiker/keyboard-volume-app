@@ -1027,7 +1027,7 @@ void InputHandler::run()
         if (pressed.isEmpty())
             heldModifiersByDevice.remove(dev);
         else
-            heldModifiersByDevice.insert(dev, std::move(pressed));
+            heldModifiersByDevice.insert(dev, pressed);
     };
 
     for (const auto& dev : devices)
