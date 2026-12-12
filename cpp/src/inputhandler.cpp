@@ -462,12 +462,12 @@ void handleUinputOutputEvent(EvdevDevice* dev, const input_event& ev)
     mirrorLedToPhysical(dev, ev.code, ev.value != 0);
 }
 
-bool drainUinputOutput(EvdevDevice* dev)
+bool drainUinputOutput(EvdevDevice* dev, const std::atomic<bool>& running)
 {
     const int fd = dev ? dev->uinputFd() : -1;
     if (fd < 0) return false;
 
-    while (true)
+    while (running)
     {
         input_event ev{};
         const ssize_t n = ::read(fd, &ev, sizeof(ev));
@@ -485,6 +485,7 @@ bool drainUinputOutput(EvdevDevice* dev)
             qWarning() << "[InputHandler] Cannot read uinput output event:" << strerror(errno);
         return false;
     }
+    return true;
 }
 
 void syncPhysicalLedsFromUinput(EvdevDevice* dev)
@@ -1212,7 +1213,7 @@ void InputHandler::run()
             }
             if (source->type == PollSource::Type::UinputOutput)
             {
-                if (!drainUinputOutput(source->dev)) detachDevice(source->dev);
+                if (!drainUinputOutput(source->dev, m_running)) detachDevice(source->dev);
                 continue;
             }
 
