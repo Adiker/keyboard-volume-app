@@ -35,6 +35,7 @@ class FakePaBackend final : public IPaBackend
   public:
     bool allowConnect = false;
     bool ready = false;
+    bool failNextEnumeration = false;
     bool pipeWirePulse = false;
     bool rejectSinkMove = false;
     bool streamRestoreDeviceWriteSucceeds = true;
@@ -112,8 +113,14 @@ class FakePaBackend final : public IPaBackend
         ++watcherStops;
     }
 
-    QList<pabackend::SinkInputInfo> listSinkInputs() override
+    QList<pabackend::SinkInputInfo> listSinkInputs(bool* complete = nullptr) override
     {
+        if (complete) *complete = ready && !failNextEnumeration;
+        if (std::exchange(failNextEnumeration, false))
+        {
+            ready = false;
+            return {};
+        }
         return ready ? sinkInputs : QList<pabackend::SinkInputInfo>{};
     }
 

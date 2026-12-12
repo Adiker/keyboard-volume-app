@@ -184,5 +184,5 @@ w kanałach i zeruje surowy mnożnik; migracja konfiguracji nie jest potrzebna.
   do journald (`--log-journal` wymusza journald, `--no-journal` wymusza stderr).
 - Brak urządzeń wejściowych: sprawdź grupę `input` i rozpocznij nową sesję logowania.
 - Znikająca aplikacja po restarcie demona audio: poczekaj na ponowne łączenie z backoffem; wybór pozostaje zachowany.
-- Problemy z postępem MPRIS: uruchom aplikację z `KVA_DEBUG_PROGRESS=1`, aby logować metadane i decyzje OSD.
+- Problemy z postępem MPRIS: uruchom aplikację z `KVA_DEBUG_PROGRESS=1` oraz `--log-level debug`, aby logować metadane i decyzje OSD.
 - Niemożność ponownego przechwycenia skrótu: najpierw wyczyść go zgodnie z instrukcją powyżej; grab evdev celowo ukrywa zdarzenie przed Qt.
