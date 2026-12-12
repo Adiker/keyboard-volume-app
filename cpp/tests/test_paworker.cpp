@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -704,6 +705,25 @@ TEST(PaWorkerUnit, ContextLossInvalidatesDuckingIdsAndReconnectRestoresVolume)
     EXPECT_NEAR(fake->writtenSinkInputChannels.value(99).at(0), 0.80, 1e-3);
 
     worker.cleanup();
+}
+
+TEST(PaWorkerUnit, LiveLocalServerCompletesBurstWithinOneOperationTimeout)
+{
+    if (!qEnvironmentVariableIsSet("KVA_TEST_LIVE_PULSE")) GTEST_SKIP() << "Requires private PA";
+    std::atomic<bool> stopping{false};
+    auto backend = createLibPulseBackend();
+    ASSERT_TRUE(backend->connect(stopping, {}));
+
+    // A fixed 20 ms sleep per operation used to stall the audio queue for
+    // over 2.5 seconds even with an idle local server and no streams.
+    QElapsedTimer timer;
+    timer.start();
+    for (int i = 0; i < 128; ++i)
+    {
+        backend->listSinkInputs();
+        ASSERT_TRUE(backend->isReady());
+    }
+    EXPECT_LT(timer.elapsed(), 1500);
 }
 
 TEST(PaWorkerUnit, LiveServerRejectsWritesToMissingInput)
