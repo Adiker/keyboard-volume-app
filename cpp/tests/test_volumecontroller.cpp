@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QThread>
 #include <chrono>
 #include <thread>
 
@@ -50,11 +51,12 @@ TEST(VolumeController, CloseIsIdempotent)
 {
     VolumeController vc;
 
+    auto* audioThread = vc.findChild<QThread*>();
+    ASSERT_NE(audioThread, nullptr);
     vc.close();
-    vc.close(); // second close must be harmless
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    SUCCEED();
+    EXPECT_TRUE(audioThread->isFinished());
+    vc.close();
+    EXPECT_TRUE(audioThread->isFinished());
 }
 
 TEST(VolumeController, ListSinksReturnsCacheWithoutBlocking)
