@@ -67,16 +67,15 @@ void VolumeController::close()
         disconnect(m_worker, nullptr, this, nullptr);
         m_worker->requestStop();
 
-        // Join after cleanup has run in the owning thread. Never terminate it
-        // while it might still hold a PulseAudio lock or reference Config.
-        QMetaObject::invokeMethod(
-            m_worker,
-            [worker = m_worker, thread = m_paThread]()
-            {
-                worker->cleanup();
-                thread->quit();
-            },
-            Qt::QueuedConnection);
+        // The controller blocks in wait(), so quit must not be queued to it.
+        // QThread::quit is thread-safe. Cleanup still runs on the audio thread.
+        connect(m_worker, &PaWorker::cleanupFinished, m_paThread, &QThread::quit,
+                Qt::DirectConnection);
+        if (!QMetaObject::invokeMethod(m_worker, "cleanup", Qt::QueuedConnection))
+        {
+            qWarning() << "[VolumeController] Cannot queue cleanup, stopping the event loop";
+            m_paThread->quit(); // PaWorker's destructor also calls cleanup().
+        }
         if (!m_paThread->wait(2000))
         {
             qWarning() << "[VolumeController] Waiting for audio cleanup";
