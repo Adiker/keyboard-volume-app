@@ -11,6 +11,8 @@
 
 #include <QApplication>
 #include <QCursor>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QActionGroup>
@@ -175,8 +177,21 @@ void TrayApp::onHiddenVolumeDetected(const QString& app, double rawVolume, doubl
                              .arg(percent(rawVolume))
                              .arg(percent(visibleVolume))
                              .arg(percent(effectiveVolume));
-    m_tray->showMessage(::tr(QStringLiteral("warn.hidden_volume.title")), text,
-                        QSystemTrayIcon::Warning, 10000);
+    const auto title = ::tr(QStringLiteral("warn.hidden_volume.title"));
+    if (QSystemTrayIcon::isSystemTrayAvailable())
+    {
+        m_tray->showMessage(title, text, QSystemTrayIcon::Warning, 10000);
+        return;
+    }
+
+    // Without a tray host Qt can wait synchronously for the notification daemon.
+    auto message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"),
+                                                  QStringLiteral("/org/freedesktop/Notifications"),
+                                                  QStringLiteral("org.freedesktop.Notifications"),
+                                                  QStringLiteral("Notify"));
+    message << QStringLiteral("Keyboard Volume App") << 0u << QStringLiteral("dialog-warning")
+            << title << text.toHtmlEscaped() << QStringList{} << QVariantMap{} << 10000;
+    QDBusConnection::sessionBus().send(message);
 }
 
 void TrayApp::onRefresh()

@@ -8,6 +8,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
+#include <QDBusVirtualObject>
+#include <QTest>
 #include <QEventLoop>
 #include <QFile>
 #include <QMenu>
@@ -266,4 +268,37 @@ TEST_F(TrayDbusTest, AppRefreshPreservesExportedSceneAction)
     tray.rebuildMenu();
     ASSERT_EQ(root->findChildren<QMenu*>().size(), 1);
     EXPECT_TRUE(root->actions().contains(root->findChild<QMenu*>()->menuAction()));
+}
+
+TEST_F(TrayDbusTest, HiddenVolumeNotificationDoesNotWaitForTraylessServer)
+{
+    class NotificationServer final : public QDBusVirtualObject
+    {
+      public:
+        QDBusMessage received;
+        QString introspect(const QString&) const override
+        {
+            return {};
+        }
+        bool handleMessage(const QDBusMessage& message, const QDBusConnection&) override
+        {
+            if (message.member() != QStringLiteral("Notify")) return false;
+            received = message;
+            return true;
+        }
+    } notifications;
+    const auto service = QStringLiteral("org.freedesktop.Notifications");
+    const auto path = QStringLiteral("/org/freedesktop/Notifications");
+    ASSERT_TRUE(client.registerVirtualObject(path, &notifications));
+    ASSERT_TRUE(client.registerService(service));
+    emit volume.hiddenVolumeDetected(QStringLiteral("Spotify"), 0.25, 1.0, 0.63);
+    const bool delivered = QTest::qWaitFor(
+        [&] { return notifications.received.type() == QDBusMessage::MethodCallMessage; }, 1000);
+    client.unregisterService(service);
+    client.unregisterObject(path);
+    ASSERT_TRUE(delivered);
+    EXPECT_FALSE(notifications.received.isReplyRequired());
+    EXPECT_EQ(notifications.received.signature(), QStringLiteral("susssasa{sv}i"));
+    EXPECT_TRUE(
+        notifications.received.arguments().at(4).toString().contains(QStringLiteral("Spotify")));
 }
