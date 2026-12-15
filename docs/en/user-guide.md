@@ -177,11 +177,17 @@ needed.
 
 ## Troubleshooting
 
+- Adjust runtime log verbosity with `--log-level <off|warn|info|debug|trace>`
+  (default: `info`). To also write logs to a rotating file under
+  `$XDG_STATE_HOME/keyboard-volume-app/keyboard-volume-app.log` (or a custom
+  path), pass `--log-file default` or `--log-file /path/to/app.log`. When built
+  with `libsystemd`, systemd user service runs automatically route to journald
+  (`--log-journal` forces journald, `--no-journal` forces stderr).
 - If no input device is listed, verify the `input` group membership and start a
   new login session.
 - If the selected app disappears after an audio-daemon restart, wait for the
   reconnect/backoff to finish; the configured app is retained.
 - If progress metadata needs investigation, start the app with
-  `KVA_DEBUG_PROGRESS=1` to log metadata, position sources and OSD decisions.
+  `KVA_DEBUG_PROGRESS=1` and `--log-level debug` to log metadata, position sources and OSD decisions.
 - If a hotkey cannot be recaptured, unassign it first as described above; the
   running evdev grab intentionally hides it from Qt's key events.
