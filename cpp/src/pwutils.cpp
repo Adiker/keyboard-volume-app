@@ -108,7 +108,11 @@ PipeWireSnapshot PipeWireVolumeBackend::inspect(const QSet<QString>& systemBinar
         pwdetail::PipeWireSession* session = m_impl->acquireSession();
         if (!session) return {};
         if (auto snapshot = inspectSession(*session, systemBinaries, skipAppNames))
+        {
+            for (PipeWireNode& node : snapshot->nodes)
+                node.connectionGeneration = m_impl->generation;
             return *snapshot;
+        }
         m_impl->invalidate();
     }
     return {};
@@ -161,6 +165,7 @@ std::optional<PipeWireNode> PipeWireVolumeBackend::readNode(uint32_t nodeId)
         pw_thread_loop_unlock(session->loop);
         if (ok)
         {
+            state.connectionGeneration = m_impl->generation;
             return state;
         }
         if (!sessionFailed) return std::nullopt;
@@ -178,7 +183,9 @@ bool PipeWireVolumeBackend::setVisibleVolume(uint32_t nodeId, double volume, uin
 }
 
 bool PipeWireVolumeBackend::setVisibleChannelVolumes(uint32_t nodeId,
-                                                     const QList<double>& channelVolumes)
+                                                     const QList<double>& channelVolumes,
+                                                     const QString& expectedSerial,
+                                                     uint64_t expectedGeneration)
 {
     if (channelVolumes.isEmpty() ||
         channelVolumes.size() > static_cast<qsizetype>(SPA_AUDIO_MAX_CHANNELS))
@@ -193,9 +200,10 @@ bool PipeWireVolumeBackend::setVisibleChannelVolumes(uint32_t nodeId,
     {
         pwdetail::PipeWireSession* session = m_impl->acquireSession();
         if (!session) return false;
+        if (expectedGeneration && m_impl->generation != expectedGeneration) return false;
         bool sessionFailed = false;
-        const bool ok =
-            pwdetail::setNodeProps(*session, nodeId, 1.0, sanitized, std::nullopt, &sessionFailed);
+        const bool ok = pwdetail::setNodeProps(*session, nodeId, 1.0, sanitized, std::nullopt,
+                                               &sessionFailed, expectedSerial);
         if (ok) return true;
         if (!sessionFailed) return false;
         m_impl->invalidate();

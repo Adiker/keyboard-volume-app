@@ -29,10 +29,12 @@ class IPaBackend
     virtual void disconnect() = 0;
     virtual bool isReady() = 0;
     virtual bool isPipeWirePulse() const = 0;
+    virtual std::optional<uint32_t> pulseServerCookie() const = 0;
     virtual void startWatcher(QObject* receiver, std::function<void()> onSinkInputAppeared,
                               std::function<void()> onSinkInputRemoved,
                               std::function<void()> onSinkChanged,
-                              std::function<void()> onConnectionReady) = 0;
+                              std::function<void()> onConnectionReady,
+                              std::function<void()> onSinkInputChanged) = 0;
     virtual void stopWatcher() = 0;
 
     // PulseAudio sink inputs & sinks
@@ -79,6 +81,9 @@ class IPaBackend
     virtual bool pwSetVisibleVolume(uint32_t nodeId, double volume, uint32_t channelCount) = 0;
     virtual bool pwSetVisibleChannelVolumes(uint32_t nodeId,
                                             const QList<double>& channelVolumes) = 0;
+    virtual bool pwSetVisibleChannelVolumesIfSerial(uint32_t nodeId,
+                                                    const QList<double>& channelVolumes,
+                                                    const QString& serial, uint64_t generation) = 0;
     virtual bool pwRestoreVolumeState(uint32_t nodeId, double rawVolume,
                                       const QList<double>& channelVolumes) = 0;
     virtual bool pwSetMute(uint32_t nodeId, bool muted) = 0;

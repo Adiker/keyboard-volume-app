@@ -1,3 +1,4 @@
+#include <QTest>
 #include "pawatcherthread.h"
 #include <gtest/gtest.h>
 
@@ -29,6 +30,7 @@ pabackend::SinkInputInfo makeSinkInput(uint32_t index, const QString& name, cons
     si.volume = vol;
     si.muted = muted;
     si.pipeWireNodeId = pwNodeId;
+    if (pwNodeId) si.pipeWireObjectSerial = QStringLiteral("old");
     pa_cvolume_set(&si.channelVolume, 2, static_cast<pa_volume_t>(vol * PA_VOLUME_NORM));
     return si;
 }
@@ -39,6 +41,7 @@ class FakePaBackend final : public IPaBackend
     bool allowConnect = false;
     bool ready = false;
     bool pipeWirePulse = false;
+    uint32_t serverCookie = 1;
     bool rejectSinkMove = false;
     bool streamRestoreDeviceWriteSucceeds = true;
 
@@ -70,6 +73,7 @@ class FakePaBackend final : public IPaBackend
     std::function<void()> onSinkInputRemovedCb;
     std::function<void()> onSinkChangedCb;
     std::function<void()> onConnectionReadyCb;
+    std::function<void()> onSinkInputChangedCb;
 
     bool connect(const std::atomic<bool>&, std::function<void()> onContextLost) override
     {
@@ -99,15 +103,22 @@ class FakePaBackend final : public IPaBackend
         return pipeWirePulse;
     }
 
+    std::optional<uint32_t> pulseServerCookie() const override
+    {
+        return serverCookie;
+    }
+
     void startWatcher(QObject*, std::function<void()> onSinkInputAppeared,
                       std::function<void()> onSinkInputRemoved, std::function<void()> onSinkChanged,
-                      std::function<void()> onConnectionReady) override
+                      std::function<void()> onConnectionReady,
+                      std::function<void()> onSinkInputChanged) override
     {
         ++watcherStarts;
         onSinkInputAppearedCb = std::move(onSinkInputAppeared);
         onSinkInputRemovedCb = std::move(onSinkInputRemoved);
         onSinkChangedCb = std::move(onSinkChanged);
         onConnectionReadyCb = std::move(onConnectionReady);
+        onSinkInputChangedCb = std::move(onSinkInputChanged);
     }
 
     void stopWatcher() override
@@ -377,6 +388,15 @@ class FakePaBackend final : public IPaBackend
             }
         }
         return true;
+    }
+
+    bool pwSetVisibleChannelVolumesIfSerial(uint32_t nodeId, const QList<double>& channels,
+                                            const QString& serial, uint64_t generation) override
+    {
+        const auto node = pwReadNode(nodeId);
+        return node && !serial.isEmpty() && node->objectSerial == serial &&
+               node->connectionGeneration == generation && generation != 0 &&
+               pwSetVisibleChannelVolumes(nodeId, channels);
     }
 
     bool pwRestoreVolumeState(uint32_t nodeId, double rawVolume,
@@ -690,6 +710,7 @@ TEST(PaWorkerUnit, ContextLossInvalidatesDuckingIdsAndReconnectRestoresVolume)
     EXPECT_TRUE(worker.isDuckingActive());
 
     // PA reconnects with a BRAND NEW sink input index (99) for spotify.
+    fake->serverCookie = 2;
     fake->allowConnect = true;
     fake->sinkInputs = {
         makeSinkInput(15, QStringLiteral("Discord"), QStringLiteral("discord"), 0.90, false),
@@ -705,6 +726,308 @@ TEST(PaWorkerUnit, ContextLossInvalidatesDuckingIdsAndReconnectRestoresVolume)
     EXPECT_NEAR(fake->writtenSinkInputChannels.value(99).at(0), 0.80, 1e-3);
 
     worker.cleanup();
+}
+
+TEST(PaWorkerUnit, DuckingFadeOutRampAndMidRampCancelReversesToOriginal)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->sinkInputs = {
+        makeSinkInput(10, QStringLiteral("Discord"), QStringLiteral("discord"), 0.90, false),
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.80, false)};
+
+    PaWorker worker(std::move(fakePtr));
+    worker.init();
+
+    // Start 300 ms fade-out from 0.80 -> 0.20.
+    worker.doToggleDucking(QStringLiteral("discord"), 0.20, /*fadeOutMs=*/300, /*fadeInMs=*/200);
+    EXPECT_TRUE(worker.isDuckingActive());
+    EXPECT_TRUE(worker.isDuckingFading());
+    // Stop real QTimer so test drives steps deterministically.
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+
+    // At 50% (150 ms): halfway between 0.80 and 0.20 -> 0.50.
+    worker.stepDuckingFadeAt(150);
+    EXPECT_TRUE(worker.isDuckingFading());
+    ASSERT_TRUE(fake->writtenSinkInputChannels.contains(20));
+    EXPECT_NEAR(fake->writtenSinkInputChannels.value(20).at(0), 0.50, 1e-3);
+
+    // Cancel mid-ramp: second toggle starts 200 ms fade-in from 0.50 back to 0.80.
+    worker.doToggleDucking(QStringLiteral("discord"), 0.20, /*fadeOutMs=*/300, /*fadeInMs=*/200);
+    EXPECT_FALSE(worker.isDuckingActive());
+    EXPECT_TRUE(worker.isDuckingFading());
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+
+    // At 50% of fade-in (100 ms): halfway between 0.50 and 0.80 -> 0.65.
+    worker.stepDuckingFadeAt(100);
+    EXPECT_TRUE(worker.isDuckingFading());
+    EXPECT_NEAR(fake->writtenSinkInputChannels.value(20).at(0), 0.65, 1e-3);
+
+    // At 100% of fade-in (200 ms): restored cleanly to 0.80 and fade finished.
+    worker.stepDuckingFadeAt(200);
+    EXPECT_FALSE(worker.isDuckingFading());
+    EXPECT_FALSE(worker.isDuckingActive());
+    EXPECT_NEAR(fake->writtenSinkInputChannels.value(20).at(0), 0.80, 1e-3);
+
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, DuckingFadeOutCompletesAndFadeInContextLossPreservesRestore)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->sinkInputs = {
+        makeSinkInput(10, QStringLiteral("Discord"), QStringLiteral("discord"), 0.90, false),
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.80, false)};
+
+    PaWorker worker(std::move(fakePtr));
+    worker.init();
+
+    worker.doToggleDucking(QStringLiteral("discord"), 0.20, /*fadeOutMs=*/120, /*fadeInMs=*/120);
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+    worker.stepDuckingFadeAt(120);
+    EXPECT_TRUE(worker.isDuckingActive());
+    EXPECT_FALSE(worker.isDuckingFading());
+    EXPECT_NEAR(fake->writtenSinkInputChannels.value(20).at(0), 0.20, 1e-3);
+
+    // Start fade-in restore, then drop PA context mid-fade.
+    worker.doToggleDucking(QStringLiteral("discord"), 0.20, /*fadeOutMs=*/120, /*fadeInMs=*/120);
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+    worker.stepDuckingFadeAt(60);
+    EXPECT_TRUE(worker.isDuckingFading());
+
+    fake->allowConnect = false;
+    worker.handleContextLost();
+    EXPECT_FALSE(worker.isDuckingFading());
+    EXPECT_FALSE(worker.hasPendingChannelVolumes(QStringLiteral("spotify")));
+    fake->allowConnect = true;
+    worker.attemptReconnect();
+    EXPECT_NEAR(fake->sinkInputs[1].volume, 0.8, 1e-3);
+
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, DuckingFadeDoesNotWriteToReusedPipeWireNodeId)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->pipeWirePulse = true;
+    fake->sinkInputs = {
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PipeWireNode node;
+    node.id = 99;
+    node.objectSerial = QStringLiteral("old");
+    node.connectionGeneration = 1;
+    node.name = QStringLiteral("Spotify");
+    node.binary = QStringLiteral("spotify");
+    node.mediaClass = QStringLiteral("Stream/Output/Audio");
+    node.rawVolume = 1.0;
+    node.channelVolumes = {0.512, 0.512};
+    fake->pwNodes = {node};
+
+    PaWorker worker(std::move(fakePtr));
+    worker.init();
+    worker.doToggleDucking(QStringLiteral("discord"), 0.2, 300, 200);
+    ASSERT_TRUE(worker.isDuckingFading());
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+    // The owner metadata can differ from the PulseAudio stream identity.
+    fake->pwNodes[0].clientBinary = QStringLiteral("owner");
+    worker.stepDuckingFadeAt(75);
+    ASSERT_TRUE(fake->writtenPwChannels.contains(99));
+    fake->writtenPwChannels.clear();
+    fake->sinkInputs.clear();
+    fake->pwNodes[0].objectSerial = QStringLiteral("new");
+    fake->pwNodes[0].name = QStringLiteral("Other");
+    fake->pwNodes[0].binary = QStringLiteral("other");
+    worker.stepDuckingFadeAt(150);
+    EXPECT_FALSE(fake->writtenPwChannels.contains(99));
+    EXPECT_FALSE(fake->writtenPwVolumes.contains(99));
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, DuckingRestoreDoesNotWriteToReplacementWithSameApp)
+{
+    auto backend = std::make_unique<FakePaBackend>();
+    auto* fake = backend.get();
+    fake->allowConnect = true;
+    fake->pipeWirePulse = true;
+    fake->sinkInputs = {
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PipeWireNode node;
+    node.id = 99;
+    node.objectSerial = QStringLiteral("old");
+    node.connectionGeneration = 1;
+    node.name = QStringLiteral("Spotify");
+    node.binary = QStringLiteral("spotify");
+    node.mediaClass = QStringLiteral("Stream/Output/Audio");
+    node.channelVolumes = {0.512, 0.512};
+    fake->pwNodes = {node};
+    PaWorker worker(std::move(backend));
+    worker.init();
+    worker.doToggleDucking(QStringLiteral("discord"), 0.2, 300, 0);
+    for (QTimer* timer : worker.findChildren<QTimer*>()) timer->stop();
+    worker.stepDuckingFadeAt(100);
+    fake->writtenPwChannels.clear();
+    fake->writtenSinkInputVolumes.clear();
+    fake->operationLog.clear();
+    fake->pwNodes[0].objectSerial = QStringLiteral("replacement");
+    worker.doToggleDucking(QStringLiteral("discord"), 0.2, 0, 0);
+    EXPECT_FALSE(fake->writtenPwChannels.contains(99));
+    EXPECT_FALSE(
+        fake->operationLog.join(QLatin1Char(' ')).contains(QStringLiteral("restore exact")));
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, DuckingRestoreDoesNotTrustSerialAfterPipeWireReconnect)
+{
+    auto backend = std::make_unique<FakePaBackend>();
+    auto* fake = backend.get();
+    fake->allowConnect = true;
+    fake->pipeWirePulse = true;
+    fake->sinkInputs = {
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PipeWireNode node;
+    node.id = 99;
+    node.objectSerial = QStringLiteral("old");
+    node.connectionGeneration = 1;
+    node.name = QStringLiteral("Spotify");
+    node.binary = QStringLiteral("spotify");
+    node.mediaClass = QStringLiteral("Stream/Output/Audio");
+    node.channelVolumes = {0.512, 0.512};
+    fake->pwNodes = {node};
+    PaWorker worker(std::move(backend));
+    worker.init();
+    worker.doToggleDucking(QStringLiteral("discord"), 0.2, 300, 0);
+    for (QTimer* timer : worker.findChildren<QTimer*>()) timer->stop();
+    fake->pwNodes[0].connectionGeneration = 2;
+    worker.doToggleDucking(QStringLiteral("discord"), 0.2, 0, 0);
+    EXPECT_FALSE(fake->writtenPwChannels.contains(99));
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, SwitchKeepAppWhileRestoring)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(1, QStringLiteral("Discord"), QStringLiteral("discord"), 0.9),
+                     makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.doToggleDucking(QStringLiteral("spotify"), .2, 100, 200);
+    w.stepDuckingFadeAt(100);
+    EXPECT_NEAR(f->sinkInputs[0].volume, .2, .001);
+    EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);
+    w.cleanup();
+}
+TEST(PaWorkerUnit, ExitDuringRestore)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.requestStop();
+    w.cleanup();
+    EXPECT_NEAR(f->sinkInputs[0].volume, .8, .001);
+}
+TEST(PaWorkerUnit, ReplacementWhenFirstNodeReadFails)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->pipeWirePulse = true;
+    f->sinkInputs = {
+        makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 200, 200);
+    PipeWireNode replacement;
+    replacement.id = 99;
+    replacement.name = QStringLiteral("Other");
+    replacement.binary = QStringLiteral("other");
+    replacement.objectSerial = QStringLiteral("new");
+    replacement.connectionGeneration = 1;
+    replacement.mediaClass = QStringLiteral("Stream/Output/Audio");
+    f->pwNodes = {replacement};
+    w.stepDuckingFadeAt(100);
+    EXPECT_FALSE(f->writtenPwChannels.contains(99));
+    w.cleanup();
+}
+TEST(PaWorkerUnit, ReplacementAlreadyPresentWhenTakingSnapshot)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->pipeWirePulse = true;
+    f->sinkInputs = {
+        makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false, 99)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    PipeWireNode replacement;
+    replacement.id = 99;
+    replacement.name = QStringLiteral("Other");
+    replacement.binary = QStringLiteral("other");
+    replacement.objectSerial = QStringLiteral("new");
+    replacement.connectionGeneration = 1;
+    replacement.mediaClass = QStringLiteral("Stream/Output/Audio");
+    f->pwNodes = {replacement};
+    w.doToggleDucking(QStringLiteral("discord"), .2, 200, 200);
+    w.stepDuckingFadeAt(100);
+    EXPECT_FALSE(f->writtenPwChannels.contains(99));
+    w.cleanup();
+}
+TEST(PaWorkerUnit, RestoreTwoStreamsOnReconnect)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(1, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.35),
+                     makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.handleContextLost();
+    w.attemptReconnect();
+    EXPECT_NEAR(f->sinkInputs[0].volume, .35, .001);
+    EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);
+    w.cleanup();
+}
+
+TEST(PaWorkerUnit, RestoreDistinctStreamsAfterServerRestart)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(1, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.35),
+                     makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    w.init();
+    f->sinkInputs[0].mediaName = QStringLiteral("music");
+    f->sinkInputs[1].mediaName = QStringLiteral("alarm");
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.doToggleDucking(QStringLiteral("discord"), .2, 0, 200);
+    w.stepDuckingFadeAt(100);
+    w.handleContextLost();
+    f->serverCookie = 2;
+    f->sinkInputs[0].index = 39;
+    f->sinkInputs[1].index = 40;
+    w.attemptReconnect();
+    EXPECT_NEAR(f->sinkInputs[0].volume, .35, .001);
+    EXPECT_NEAR(f->sinkInputs[1].volume, .8, .001);
+    w.cleanup();
 }
 
 TEST(PaWorkerUnit, LiveLocalServerCompletesBurstWithinOneOperationTimeout)
@@ -758,9 +1081,93 @@ TEST(PaWorkerUnit, LiveWatcherCanSubscribeAndStopRepeatedly)
     }
 }
 
+TEST(PaWorkerUnit, PendingVolumeUsesChannelMapWhenPulseVolumesAreIncomplete)
+{
+    auto backend = std::make_unique<FakePaBackend>();
+    auto* fake = backend.get();
+    fake->pipeWirePulse = true;
+    fake->allowConnect = true;
+    PaWorker worker(std::move(backend));
+    worker.init();
+    worker.setAppVolume(QStringLiteral("spotify"), 0.35);
+    auto input =
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.70, false, 99);
+    input.channelMapSize = 2;
+    input.channelVolume.channels = 1;
+    fake->sinkInputs = {input};
+    PipeWireNode node;
+    node.id = 99;
+    node.channelVolumes = {0.343, 0.343};
+    fake->pwNodes = {node};
+    worker.doApplyPending();
+    ASSERT_EQ(fake->pwNodes[0].channelVolumes.size(), 2);
+    EXPECT_NEAR(fake->pwNodes[0].channelVolumes[1], 0.35 * 0.35 * 0.35, 1e-5);
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, PendingVolumeSurvivesUnlinkedStreamAndAppliesOnLinkChange)
+{
+    auto backend = std::make_unique<FakePaBackend>();
+    auto* fake = backend.get();
+    fake->pipeWirePulse = true;
+    fake->allowConnect = true;
+    PaWorker worker(std::move(backend));
+    worker.init();
+
+    PipeWireNode retiring;
+    retiring.id = 98;
+    retiring.binary = QStringLiteral("spotify");
+    retiring.name = QStringLiteral("Spotify");
+    retiring.channelVolumes = {0.343, 0.343};
+    fake->pwNodes = {retiring};
+    worker.setAppVolume(QStringLiteral("spotify"), 0.35);
+    EXPECT_TRUE(worker.hasPendingVolume(QStringLiteral("spotify")));
+
+    auto input =
+        makeSinkInput(20, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.7, false, 99);
+    input.sinkIndex = PA_INVALID_INDEX;
+    fake->sinkInputs = {input};
+    fake->pwNodes[0].id = 99;
+    worker.doApplyPending();
+    EXPECT_FALSE(fake->writtenPwVolumes.contains(99));
+    EXPECT_TRUE(worker.hasPendingVolume(QStringLiteral("spotify")));
+
+    fake->sinkInputs[0].sinkIndex = 42;
+    fake->onSinkInputChangedCb();
+    QTRY_VERIFY(!worker.hasPendingVolume(QStringLiteral("spotify")));
+    EXPECT_DOUBLE_EQ(fake->writtenPwVolumes.value(99), 0.35);
+    worker.cleanup();
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+TEST(PaWorkerUnit, ShutdownRestoresSteadyAndPartiallyDuckedChannels)
+{
+    for (const int fadeMs : {0, 300})
+    {
+        SCOPED_TRACE(fadeMs);
+        auto backend = std::make_unique<FakePaBackend>();
+        auto* fake = backend.get();
+        fake->allowConnect = true;
+        auto stream = makeSinkInput(20, QStringLiteral("Music"), QStringLiteral("music"), 0.8);
+        stream.channelVolume.values[0] = 3 * PA_VOLUME_NORM / 5;
+        fake->sinkInputs = {stream};
+        PaWorker worker(std::move(backend));
+        worker.init();
+        worker.doToggleDucking(QStringLiteral("voice"), 0.2, fadeMs, 0);
+        if (fadeMs) worker.stepDuckingFadeAt(fadeMs / 2);
+        ASSERT_TRUE(worker.isDuckingActive());
+        worker.requestStop();
+        worker.cleanup();
+        const auto channels = fake->writtenSinkInputChannels.value(20);
+        ASSERT_EQ(channels.size(), 2);
+        EXPECT_NEAR(channels.at(0), 0.6, 1e-3);
+        EXPECT_NEAR(channels.at(1), 0.8, 1e-3);
+        EXPECT_FALSE(worker.isDuckingActive());
+    }
 }

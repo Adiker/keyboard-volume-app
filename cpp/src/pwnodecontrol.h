@@ -16,6 +16,6 @@ bool readNodeProps(PipeWireSession& session, uint32_t nodeId, PipeWireNode* stat
 
 bool setNodeProps(PipeWireSession& session, uint32_t nodeId, std::optional<double> rawVolume,
                   const QList<double>& channelVolumes, std::optional<bool> muted,
-                  bool* sessionFailed = nullptr);
+                  bool* sessionFailed = nullptr, const QString& expectedSerial = {});
 
 } // namespace pwdetail

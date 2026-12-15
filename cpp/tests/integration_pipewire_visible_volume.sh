@@ -53,6 +53,7 @@ PULSE_PID=
 
 cleanup()
 {
+    local result=$?
     set +e
     for pid in "${STREAM_PIDS[@]}"; do
         kill "$pid" 2>/dev/null
@@ -62,7 +63,7 @@ cleanup()
     [[ -n $WIREPLUMBER_PID ]] && kill "$WIREPLUMBER_PID" 2>/dev/null
     [[ -n $PIPEWIRE_PID ]] && kill "$PIPEWIRE_PID" 2>/dev/null
     wait 2>/dev/null
-    if [[ ${KV_KEEP_PIPEWIRE_TEST_ROOT:-0} == 1 ]]; then
+    if [[ ${KV_KEEP_PIPEWIRE_TEST_ROOT:-0} == 1 || $result != 0 ]]; then
         echo "kept isolated test root: $TEST_ROOT"
     else
         rm -rf -- "$TEST_ROOT"
@@ -115,12 +116,54 @@ with open(sys.argv[1], "w", encoding="utf-8") as handle:
     json.dump(data, handle)
 PY
 
-pipewire >"$TEST_ROOT/pipewire.log" 2>&1 &
-PIPEWIRE_PID=$!
-wireplumber >"$TEST_ROOT/wireplumber.log" 2>&1 &
-WIREPLUMBER_PID=$!
-pipewire-pulse >"$TEST_ROOT/pipewire-pulse.log" 2>&1 &
-PULSE_PID=$!
+# Keep the fixture sinks in the PipeWire core. A restarted Pulse server
+# re-enumerates the same sinks without tearing down links owned by WirePlumber.
+mkdir -p "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d"
+cat >"$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/10-kva-sinks.conf" <<'CONF'
+context.objects = [
+    { factory = adapter
+      args = { factory.name = support.null-audio-sink node.name = kv_sink_a
+               media.class = Audio/Sink audio.position = [ FL FR ] } }
+    { factory = adapter
+      args = { factory.name = support.null-audio-sink node.name = kv_sink_b
+               media.class = Audio/Sink audio.position = [ FL FR ] } }
+]
+CONF
+
+mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+cat >"$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/10-kva-fixture.conf" <<'CONF'
+wireplumber.profiles = {
+    main = {
+        hardware.audio = disabled
+        hardware.bluetooth = disabled
+        hardware.video-capture = disabled
+    }
+}
+CONF
+
+start_core()
+{
+    local label=$1
+    pipewire >"$TEST_ROOT/pipewire$label.log" 2>&1 &
+    PIPEWIRE_PID=$!
+    for _ in $(seq 1 120); do
+        if [[ -S $XDG_RUNTIME_DIR/pipewire-0 ]] && pw-cli info 0 >/dev/null 2>&1; then
+            break
+        fi
+        if ! kill -0 "$PIPEWIRE_PID" 2>/dev/null; then
+            echo "PipeWire exited before its core became available" >&2
+            return 1
+        fi
+        sleep 0.05
+    done
+    pw-cli info 0 >/dev/null
+    wireplumber >"$TEST_ROOT/wireplumber$label.log" 2>&1 &
+    WIREPLUMBER_PID=$!
+    pipewire-pulse >"$TEST_ROOT/pipewire-pulse$label.log" 2>&1 &
+    PULSE_PID=$!
+}
+
+start_core ""
 
 for _ in $(seq 1 120); do
     if [[ -S $XDG_RUNTIME_DIR/pulse/native ]] && pactl info >/dev/null 2>&1; then
@@ -132,18 +175,19 @@ pactl info >/dev/null
 
 ensure_test_sinks()
 {
-    local sink
-    for sink in kv_sink_a kv_sink_b; do
-        if ! pactl -f json list sinks | python3 -c '
+    for _ in $(seq 1 120); do
+        if pactl -f json list sinks | python3 -c '
 import json
 import sys
-expected = sys.argv[1]
-raise SystemExit(0 if any(item.get("name") == expected for item in json.load(sys.stdin)) else 1)
-' "$sink"
-        then
-            pactl load-module module-null-sink sink_name="$sink" >/dev/null
+names = {item["name"] for item in json.load(sys.stdin)}
+raise SystemExit(0 if {"kv_sink_a", "kv_sink_b"} <= names else 1)
+'; then
+            return 0
         fi
+        sleep 0.05
     done
+    echo "fixture sinks did not appear in PipeWire and PulseAudio" >&2
+    return 1
 }
 
 ensure_test_sinks
@@ -301,12 +345,15 @@ assert_node_sink()
 {
     local app=$1
     local expected_sink=$2
-    pactl -f json list sink-inputs | python3 -c '
+    local previous_sink=${3:-}
+    local status
+    for _ in $(seq 1 120); do
+        if pactl -f json list sink-inputs | python3 -c '
 import json
 import subprocess
 import sys
 
-app, expected = sys.argv[1:]
+app, expected, previous = sys.argv[1:]
 inputs = json.load(sys.stdin)
 item = next(
     (value for value in inputs
@@ -314,16 +361,29 @@ item = next(
     None,
 )
 if item is None:
-    raise SystemExit(f"missing sink input for {app}")
+    raise SystemExit(75)
 sinks = json.loads(subprocess.check_output(["pactl", "-f", "json", "list", "sinks"]))
 actual = next(
     (value.get("name") for value in sinks if value.get("index") == item.get("sink")),
     None,
 )
+if actual is None or (actual != expected and actual == previous):
+    raise SystemExit(75)
 if actual != expected:
     raise SystemExit(f"{app}: expected sink {expected}, got {actual}")
 print(f"{app}: sink={actual}")
-' "$app" "$expected_sink"
+' "$app" "$expected_sink" "$previous_sink"
+        then
+            return 0
+        else
+            status=$?
+            if [[ $status != 75 ]]; then return "$status"; fi
+        fi
+        sleep 0.05
+    done
+    echo "$app did not reach the expected PulseAudio sink $expected_sink" >&2
+    pactl list sink-inputs >&2 || true
+    return 1
 }
 
 wait_for_daemon()
@@ -340,6 +400,7 @@ wait_for_daemon()
 # startup scan must report it without changing it.
 start_stream kv-active
 ACTIVE_NODE=$(wait_for_node kv-active)
+assert_node_sink kv-active kv_sink_a
 assert_node_state "initial stream readiness" kv-active 1.0 "1.0,1.0"
 
 # Detect even a transient connection that restores the volume before sampling.
@@ -387,6 +448,7 @@ PIPEWIRE_REMOTE="$XDG_RUNTIME_DIR/pipewire-0" \
     "$BUILD_DIR/tests/test_volumecontroller" --gtest_filter=VolumeController.ChangeVolumeAndToggleMute
 assert_node_state "volume controller smoke test leaves external audio unchanged" kv-active 1.0 "1.0,1.0"
 "$PW_HELPER" reuse "$ACTIVE_NODE" | tee "$TEST_ROOT/connection-reuse.log"
+"$PW_HELPER" identity "$ACTIVE_NODE"
 grep -q "reused=true" "$TEST_ROOT/connection-reuse.log"
 pw-cli set-param "$ACTIVE_NODE" Props '{ volume: 0.250000 }' >/dev/null
 assert_node_state "pre-existing hidden multiplier" kv-active 0.25 "1.0,1.0"
@@ -405,10 +467,10 @@ assert_node_state "startup detection is read-only" kv-active 0.25 "1.0,1.0"
 
 "$KVCTL" set sink kv-active kv_sink_b
 assert_node_state "routing does not normalize hidden state" kv-active 0.25 "1.0,1.0"
-assert_node_sink kv-active kv_sink_b
+assert_node_sink kv-active kv_sink_b kv_sink_a
 "$KVCTL" set sink kv-active kv_sink_a
 assert_node_state "second routing remains read-only" kv-active 0.25 "1.0,1.0"
-assert_node_sink kv-active kv_sink_a
+assert_node_sink kv-active kv_sink_a kv_sink_b
 
 "$KVCTL" up
 assert_node_state "relative volume up" kv-active 1.0 "0.68,0.68"
@@ -427,7 +489,7 @@ assert_node_state "refresh is read-only" kv-active 1.0 "0.42,0.42"
 "$KVCTL" set volume 61
 "$KVCTL" set sink kv-active kv_sink_b
 assert_node_state "sink routing preserves volume" kv-active 1.0 "0.61,0.61"
-assert_node_sink kv-active kv_sink_b
+assert_node_sink kv-active kv_sink_b kv_sink_a
 
 start_stream kv-inactive
 wait_for_node kv-inactive >/dev/null
@@ -462,6 +524,13 @@ assert_node_state "ducked stream" kv-duck 1.0 "0.20,0.20"
 "$KVCTL" duck --profile keep
 assert_node_state "duck restore exact channels" kv-duck 1.0 "0.47622,0.63496"
 
+# Isolate the target of the restart scenario from unrelated persistent
+# stream-restore values checked later in this test.
+for app in kv-active kv-inactive kv-pending; do
+    stop_stream "$app"
+    wait_for_no_node "$app"
+done
+
 "$KVCTL" duck --profile keep
 assert_node_state "ducked before reconnect" kv-duck 1.0 "0.20,0.20"
 for app in kv-active kv-inactive kv-pending kv-keep kv-duck; do
@@ -484,7 +553,9 @@ wait_for_node kv-duck >/dev/null
 assert_node_state "ducked value replay after reconnect" kv-duck 1.0 "0.20,0.20"
 sleep 1.2
 "$KVCTL" duck --profile keep
-assert_node_state "duck restore after reconnect" kv-duck 1.0 "0.47622,0.63496"
+# PipeWire replaced the original stream. Restoration must neither write to the
+# reused application name nor discard the exact-channel restore verified above.
+assert_node_state "replacement stream remains untouched on unduck" kv-duck 1.0 "0.20,0.20"
 
 start_stream kv-active kv_sink_b
 wait_for_node kv-active >/dev/null
@@ -504,12 +575,8 @@ PULSE_PID=
 WIREPLUMBER_PID=
 PIPEWIRE_PID=
 
-pipewire >"$TEST_ROOT/pipewire-core-reconnect.log" 2>&1 &
-PIPEWIRE_PID=$!
-wireplumber >"$TEST_ROOT/wireplumber-core-reconnect.log" 2>&1 &
-WIREPLUMBER_PID=$!
-pipewire-pulse >"$TEST_ROOT/pipewire-pulse-core-reconnect.log" 2>&1 &
-PULSE_PID=$!
+start_core "-core-reconnect"
+
 for _ in $(seq 1 120); do
     [[ -S $XDG_RUNTIME_DIR/pulse/native ]] && pactl info >/dev/null 2>&1 && break
     sleep 0.05
@@ -521,4 +588,20 @@ wait_for_node kv-active >/dev/null
 assert_node_state "PipeWire core reconnect" kv-active 1.0 "0.61,0.61"
 assert_node_sink kv-active kv_sink_b
 
+# A normal exit while ducking must return both channels to their prior levels.
+# The server may already have replayed 61% before the worker reconnects.
+# Observe a distinct application write before seeding external channel levels.
+"$KVCTL" set volume 53
+assert_node_state "worker ready after reconnect" kv-active 1.0 "0.53,0.53"
+start_stream kv-keep
+wait_for_node kv-keep >/dev/null
+ACTIVE_NODE=$(wait_for_node kv-active)
+pw-cli set-param "$ACTIVE_NODE" Props '{ volume: 1.0, channelVolumes: [ 0.216000, 0.512000 ] }' >/dev/null
+assert_node_state "before exit ducking" kv-active 1.0 "0.60,0.80"
+"$KVCTL" duck --profile keep
+assert_node_state "ducked at exit" kv-active 1.0 "0.20,0.20"
+kill -TERM "$APP_PID"
+wait "$APP_PID"
+APP_PID=
+assert_node_state "shutdown restores channels" kv-active 1.0 "0.60,0.80"
 echo "PipeWire visible-volume integration test passed"

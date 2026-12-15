@@ -90,12 +90,16 @@ void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol,
 
     SinkInputInfo si;
     si.index = info->index;
+    si.clientIndex = info->client;
+    si.sinkIndex = info->sink;
     const char* appName = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_NAME);
     const char* mediaName = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_NAME);
     const char* processBinary =
         pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_PROCESS_BINARY);
     const char* clientId = pa_proplist_gets(info->proplist, "client.id");
     const char* objectId = pa_proplist_gets(info->proplist, "object.id");
+    const char* objectSerial = pa_proplist_gets(info->proplist, "object.serial");
+    if (objectSerial) si.pipeWireObjectSerial = QString::fromUtf8(objectSerial);
 
     si.name = QString::fromUtf8(appName ? appName : (mediaName ? mediaName : "Unknown"));
     si.binary = QString::fromUtf8(processBinary ? processBinary : "");
@@ -108,6 +112,7 @@ void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol,
         if (ok) si.pipeWireNodeId = id;
     }
     si.channelVolume = info->volume;
+    si.channelMapSize = info->channel_map.channels;
     si.volume = static_cast<double>(pa_cvolume_avg(&info->volume)) / PA_VOLUME_NORM;
     si.muted = info->mute != 0;
     d->result->append(si);
@@ -166,6 +171,7 @@ void serverBackendCallback(pa_context*, const pa_server_info* info, void* ud)
     auto* d = static_cast<ServerBackendCbData*>(ud);
     if (!info || !d) return;
     d->serverName = QString::fromUtf8(info->server_name ? info->server_name : "");
+    d->serverCookie = info->cookie;
 }
 
 void sinkInfoListCallback(pa_context*, const pa_sink_info* info, int eol, void* ud)

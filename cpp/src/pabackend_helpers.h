@@ -39,12 +39,16 @@ struct OperationOutcome
 struct SinkInputInfo
 {
     uint32_t index = PA_INVALID_INDEX;
+    uint32_t clientIndex = PA_INVALID_INDEX;
+    std::optional<uint32_t> sinkIndex;
     QString name;
     QString binary;
     QString mediaName;
     QString clientId;
     std::optional<uint32_t> pipeWireNodeId;
+    QString pipeWireObjectSerial;
     pa_cvolume channelVolume{};
+    uint8_t channelMapSize = 0;
     double volume = 1.0;
     bool muted = false;
 
@@ -96,6 +100,7 @@ struct ServerInfoCbData
 struct ServerBackendCbData
 {
     QString serverName;
+    std::optional<uint32_t> serverCookie;
 };
 
 struct SinkInfoListCbData
