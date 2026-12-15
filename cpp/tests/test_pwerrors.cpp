@@ -1,9 +1,10 @@
 #include <gtest/gtest.h>
 
-// Exercise the actual PipeWire callback without connecting to the desktop server.
-// The callback and session type are private to this translation unit.
-// NOLINTNEXTLINE(bugprone-suspicious-include)
-#include "../src/pwutils.cpp"
+#include "pwsession.h"
+
+#include <cerrno>
+
+using pwdetail::PipeWireSession;
 
 TEST(PipeWireErrors, ObjectErrorDoesNotPoisonSession)
 {
