@@ -28,15 +28,21 @@ class WindowTracker : public QThread
     enum class Backend : std::uint8_t
     {
         None,
-        Xcb,
+        HyprlandIpc,
+        NiriIpc,
+        SwayIpc,
         KWinScript,
         WaylandForeignToplevel,
+        Xcb,
     };
 
     Backend chooseBackend() const;
     void runXcb();
     bool runKWinScript();
     bool runWayland();
+    bool runHyprland();
+    bool runNiri();
+    bool runSway();
 
     QString m_token;
     QString m_serviceName;
@@ -44,4 +50,5 @@ class WindowTracker : public QThread
     QObject* m_kwinReceiver = nullptr;
     bool m_kwinReceiverRegistered = false;
     std::atomic<bool> m_running{false};
+    int m_ipcWakeFd = -1;
 };
