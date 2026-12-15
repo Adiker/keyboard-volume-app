@@ -346,6 +346,8 @@ inline QString matchBinaryToApp(const QString &binary, const QList<AudioApp> &ap
 
 `volumecontroller.h/cpp` is a thin main-thread Qt facade (`QThread` lifecycle, caches, `QMetaObject::invokeMethod` dispatch). `paworker.h/cpp` implements `PaWorker`, `pawatcherthread.h/cpp` implements `PaWatcherThread`, and `pabackend_helpers.h/cpp` holds shared PA callback data and volume/stream-restore helpers in namespace `pabackend`.
 
+During shutdown, `VolumeController::close()` posts cleanup to the audio worker. The worker waits for the posting call to return before quitting its event loop. This keeps the Qt dispatcher alive through the final wake-up even if cleanup has already finished. The controller joins the audio thread before the local semaphore goes out of scope.
+
 The PulseAudio operation state callback wakes the waiting worker on completion or cancellation. The worker checks for shutdown at most 20 ms apart while waiting and removes the callback under the mainloop lock before the semaphore leaves scope.
 
 All PulseAudio/PipeWire operations run on a dedicated `PaWorker` thread (moved via `moveToThread`). The public API is **async**: `changeVolume`/`toggleMute`/`toggleDucking` post work via `QMetaObject::invokeMethod`; results come back as signals.
