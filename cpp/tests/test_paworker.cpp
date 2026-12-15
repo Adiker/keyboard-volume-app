@@ -40,6 +40,7 @@ class FakePaBackend final : public IPaBackend
   public:
     bool allowConnect = false;
     bool ready = false;
+    bool failNextEnumeration = false;
     bool pipeWirePulse = false;
     uint32_t serverCookie = 1;
     bool rejectSinkMove = false;
@@ -126,8 +127,14 @@ class FakePaBackend final : public IPaBackend
         ++watcherStops;
     }
 
-    QList<pabackend::SinkInputInfo> listSinkInputs() override
+    QList<pabackend::SinkInputInfo> listSinkInputs(bool* complete = nullptr) override
     {
+        if (complete) *complete = ready && !failNextEnumeration;
+        if (std::exchange(failNextEnumeration, false))
+        {
+            ready = false;
+            return {};
+        }
         return ready ? sinkInputs : QList<pabackend::SinkInputInfo>{};
     }
 
@@ -1062,6 +1069,88 @@ TEST(PaWorkerUnit, LiveServerRejectsWritesToMissingInput)
     EXPECT_FALSE(backend->setSinkInputVolume(input, 0.5));
     EXPECT_FALSE(backend->setSinkInputChannelVolumes(input.index, channels, "test missing input"));
     EXPECT_FALSE(backend->setSinkInputMute(input.index, true, "test missing input"));
+}
+
+TEST(PaWorkerUnit, LossDuringEnumeration)
+{
+    auto ptr = std::make_unique<FakePaBackend>();
+    auto* f = ptr.get();
+    f->allowConnect = true;
+    f->sinkInputs = {makeSinkInput(2, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8)};
+    PaWorker w(std::move(ptr));
+    QSignalSpy stopped(&w, &PaWorker::appStopped);
+    w.init();
+    f->failNextEnumeration = true;
+    w.doListApps(true);
+    ASSERT_FALSE(f->ready);
+    EXPECT_EQ(stopped.count(), 0);
+    w.cleanup();
+}
+
+TEST(PaWorkerUnit, AppLifecycleSignalsEmitAfterInitialDiscovery)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->sinkInputs = {
+        makeSinkInput(10, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.80, false)};
+
+    PaWorker worker(std::move(fakePtr));
+    QSignalSpy startedSpy(&worker, &PaWorker::appStarted);
+    QSignalSpy stoppedSpy(&worker, &PaWorker::appStopped);
+
+    // Initial seed must not spam appStarted for already-running apps.
+    worker.init();
+    EXPECT_EQ(startedSpy.count(), 0);
+    EXPECT_EQ(stoppedSpy.count(), 0);
+
+    // Firefox appears -> appStarted("Firefox", "firefox").
+    fake->sinkInputs.append(
+        makeSinkInput(20, QStringLiteral("Firefox"), QStringLiteral("firefox"), 0.70, false));
+    worker.doListApps(/*forceRefresh=*/true);
+    ASSERT_EQ(startedSpy.count(), 1);
+    EXPECT_EQ(startedSpy.first().at(0).toString(), QStringLiteral("Firefox"));
+    EXPECT_EQ(startedSpy.first().at(1).toString(), QStringLiteral("firefox"));
+    EXPECT_EQ(stoppedSpy.count(), 0);
+
+    // Spotify stops -> appStopped("Spotify", "spotify").
+    fake->sinkInputs.removeFirst();
+    worker.doListApps(/*forceRefresh=*/true);
+    ASSERT_EQ(stoppedSpy.count(), 1);
+    EXPECT_EQ(stoppedSpy.first().at(0).toString(), QStringLiteral("Spotify"));
+    EXPECT_EQ(stoppedSpy.first().at(1).toString(), QStringLiteral("spotify"));
+
+    worker.cleanup();
+}
+
+TEST(PaWorkerUnit, AppLifecycleDoesNotReportStoppedDuringPulseDisconnect)
+{
+    auto fakePtr = std::make_unique<FakePaBackend>();
+    auto* fake = fakePtr.get();
+    fake->allowConnect = true;
+    fake->sinkInputs = {
+        makeSinkInput(10, QStringLiteral("Spotify"), QStringLiteral("spotify"), 0.8, false)};
+    PaWorker worker(std::move(fakePtr));
+    QSignalSpy started(&worker, &PaWorker::appStarted);
+    QSignalSpy stopped(&worker, &PaWorker::appStopped);
+    worker.init();
+
+    fake->allowConnect = false;
+    worker.handleContextLost();
+    EXPECT_EQ(stopped.count(), 0);
+    EXPECT_EQ(started.count(), 0);
+
+    fake->allowConnect = true;
+    for (QTimer* t : worker.findChildren<QTimer*>()) t->stop();
+    worker.attemptReconnect();
+    EXPECT_EQ(stopped.count(), 0);
+    EXPECT_EQ(started.count(), 0);
+
+    fake->sinkInputs.clear();
+    worker.doListApps(true);
+    ASSERT_EQ(stopped.count(), 1);
+    EXPECT_EQ(stopped.first().at(1).toString(), QStringLiteral("spotify"));
+    worker.cleanup();
 }
 
 TEST(PaWorkerUnit, LiveWatcherCanSubscribeAndStopRepeatedly)

@@ -86,7 +86,13 @@ void operationOutcomeCallback(pa_context*, int success, void* ud)
 void sinkInputListCallback(pa_context*, const pa_sink_input_info* info, int eol, void* ud)
 {
     auto* d = static_cast<SinkInputListCbData*>(ud);
-    if (eol || !info || !d || !d->result) return;
+    if (!d || !d->result) return;
+    if (eol != 0)
+    {
+        d->complete = eol > 0;
+        return;
+    }
+    if (!info) return;
 
     SinkInputInfo si;
     si.index = info->index;
