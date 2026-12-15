@@ -189,6 +189,9 @@ void TrayApp::onHiddenVolumeDetected(const QString& app, double rawVolume, doubl
                                                   QStringLiteral("/org/freedesktop/Notifications"),
                                                   QStringLiteral("org.freedesktop.Notifications"),
                                                   QStringLiteral("Notify"));
+    // Headless sessions may have Plasma activation files but no shell to own the service.
+    if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
+        message.setAutoStartService(false);
     message << QStringLiteral("Keyboard Volume App") << 0u << QStringLiteral("dialog-warning")
             << title << text.toHtmlEscaped() << QStringList{} << QVariantMap{} << 10000;
     QDBusConnection::sessionBus().send(message);
