@@ -7,7 +7,6 @@
 #include <QTimer>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QEventLoop>
 #include <QElapsedTimer>
 #include <QStringList>
 #include <algorithm>
@@ -93,11 +92,7 @@ class PaWatcherThread : public QThread
     void stop()
     {
         m_stopping = true;
-        if (isRunning())
-        {
-            wait(1000);
-            if (isRunning()) terminate();
-        }
+        wait();
     }
 
   signals:
@@ -170,14 +165,30 @@ class PaWatcherThread : public QThread
             pa_context_state_t st = pa_context_get_state(m_ctx);
             if (st == PA_CONTEXT_READY)
             {
-                pa_context_subscribe(m_ctx,
-                                     static_cast<pa_subscription_mask_t>(
-                                         PA_SUBSCRIPTION_MASK_SINK_INPUT |
-                                         PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SERVER),
-                                     nullptr, nullptr);
+                bool accepted = false;
                 pa_context_set_subscribe_callback(m_ctx, subscribeCallback, this);
+                pa_operation* subscription = pa_context_subscribe(
+                    m_ctx,
+                    static_cast<pa_subscription_mask_t>(PA_SUBSCRIPTION_MASK_SINK_INPUT |
+                                                        PA_SUBSCRIPTION_MASK_SINK |
+                                                        PA_SUBSCRIPTION_MASK_SERVER),
+                    [](pa_context*, int success, void* data)
+                    { *static_cast<bool*>(data) = success != 0; }, &accepted);
+                if (subscription)
+                {
+                    while (!m_stopping && timer.elapsed() < PA_CONNECT_TIMEOUT_MS &&
+                           pa_operation_get_state(subscription) == PA_OPERATION_RUNNING)
+                    {
+                        pa_threaded_mainloop_unlock(m_mainloop);
+                        msleep(20);
+                        pa_threaded_mainloop_lock(m_mainloop);
+                    }
+                    if (pa_operation_get_state(subscription) == PA_OPERATION_RUNNING)
+                        pa_operation_cancel(subscription);
+                    pa_operation_unref(subscription);
+                }
                 pa_threaded_mainloop_unlock(m_mainloop);
-                return true;
+                return accepted && !m_stopping;
             }
             if (!PA_CONTEXT_IS_GOOD(st)) break;
             pa_threaded_mainloop_unlock(m_mainloop);
@@ -488,11 +499,12 @@ class PaWorker : public QObject
 
                 int newMute = si.muted ? 0 : 1;
                 pa_threaded_mainloop_lock(m_mainloop);
-                pa_operation* op = pa_context_set_sink_input_mute(m_ctx, si.index, newMute,
-                                                                  operationDoneCallback, this);
+                OperationOutcome outcome;
+                pa_operation* op = pa_context_set_sink_input_mute(
+                    m_ctx, si.index, newMute, operationOutcomeCallback, &outcome);
                 const bool completed = waitForOperation(op, "set sink input mute");
                 pa_threaded_mainloop_unlock(m_mainloop);
-                if (!completed) return;
+                if (!completed || !outcome.success) return;
 
                 m_appVolumes[appName] = si.volume;
                 m_appMutes[appName] = static_cast<bool>(newMute);
@@ -569,11 +581,12 @@ class PaWorker : public QObject
                 }
 
                 pa_threaded_mainloop_lock(m_mainloop);
+                OperationOutcome outcome;
                 pa_operation* op = pa_context_set_sink_input_mute(
-                    m_ctx, si.index, targetMuted ? 1 : 0, operationDoneCallback, this);
+                    m_ctx, si.index, targetMuted ? 1 : 0, operationOutcomeCallback, &outcome);
                 const bool completed = waitForOperation(op, "set sink input absolute mute");
                 pa_threaded_mainloop_unlock(m_mainloop);
-                if (!completed) return;
+                if (!completed || !outcome.success) return;
 
                 m_appVolumes[appName] = si.volume;
                 m_appMutes[appName] = targetMuted;
@@ -1177,11 +1190,13 @@ class PaWorker : public QObject
                 bool muteApplied = true;
                 if (pendMutes.contains(app))
                 {
+                    OperationOutcome outcome;
                     pa_threaded_mainloop_lock(m_mainloop);
-                    muteApplied = waitForOperation(
-                        pa_context_set_sink_input_mute(m_ctx, si.index, pendMutes[app] ? 1 : 0,
-                                                       operationDoneCallback, this),
-                        "apply pending exact-volume sink input mute");
+                    muteApplied = waitForOperation(pa_context_set_sink_input_mute(
+                                                       m_ctx, si.index, pendMutes[app] ? 1 : 0,
+                                                       operationOutcomeCallback, &outcome),
+                                                   "apply pending exact-volume sink input mute") &&
+                                  outcome.success;
                     pa_threaded_mainloop_unlock(m_mainloop);
                 }
                 if (volumeApplied && muteApplied) applied.insert(app);
@@ -1200,11 +1215,13 @@ class PaWorker : public QObject
                 bool muteApplied = true;
                 if (pendMutes.contains(app))
                 {
+                    OperationOutcome outcome;
                     pa_threaded_mainloop_lock(m_mainloop);
-                    muteApplied = waitForOperation(
-                        pa_context_set_sink_input_mute(m_ctx, si.index, pendMutes[app] ? 1 : 0,
-                                                       operationDoneCallback, this),
-                        "apply pending sink input mute");
+                    muteApplied = waitForOperation(pa_context_set_sink_input_mute(
+                                                       m_ctx, si.index, pendMutes[app] ? 1 : 0,
+                                                       operationOutcomeCallback, &outcome),
+                                                   "apply pending sink input mute") &&
+                                  outcome.success;
                     pa_threaded_mainloop_unlock(m_mainloop);
                 }
 
@@ -1222,11 +1239,13 @@ class PaWorker : public QObject
                     continue; // already handled above
                 if (!sinkInputMatches(si, app, aliases)) continue;
 
+                OperationOutcome outcome;
                 pa_threaded_mainloop_lock(m_mainloop);
-                const bool muteApplied = waitForOperation(
-                    pa_context_set_sink_input_mute(m_ctx, si.index, it.value() ? 1 : 0,
-                                                   operationDoneCallback, this),
-                    "apply pending sink input mute only");
+                const bool muteApplied = waitForOperation(pa_context_set_sink_input_mute(
+                                                              m_ctx, si.index, it.value() ? 1 : 0,
+                                                              operationOutcomeCallback, &outcome),
+                                                          "apply pending sink input mute only") &&
+                                         outcome.success;
                 pa_threaded_mainloop_unlock(m_mainloop);
 
                 if (muteApplied) applied.insert(app);
@@ -1770,11 +1789,13 @@ class PaWorker : public QObject
         pa_cvolume volume;
         const uint8_t channels = std::max<uint8_t>(1, input.channelVolume.channels);
         pa_cvolume_set(&volume, channels, static_cast<pa_volume_t>(targetVolume * PA_VOLUME_NORM));
+        OperationOutcome outcome;
         pa_threaded_mainloop_lock(m_mainloop);
         const bool ok =
             waitForOperation(pa_context_set_sink_input_volume(m_ctx, input.index, &volume,
-                                                              operationDoneCallback, this),
-                             "set sink input visible volume");
+                                                              operationOutcomeCallback, &outcome),
+                             "set sink input visible volume") &&
+            outcome.success;
         pa_threaded_mainloop_unlock(m_mainloop);
         return ok;
     }
@@ -1784,11 +1805,13 @@ class PaWorker : public QObject
     {
         if (!contextReady()) return false;
         pa_cvolume volume = channelVolume;
+        OperationOutcome outcome;
         pa_threaded_mainloop_lock(m_mainloop);
         const bool ok =
             waitForOperation(pa_context_set_sink_input_volume(m_ctx, sinkInputIndex, &volume,
-                                                              operationDoneCallback, this),
-                             operationName);
+                                                              operationOutcomeCallback, &outcome),
+                             operationName) &&
+            outcome.success;
         pa_threaded_mainloop_unlock(m_mainloop);
         return ok;
     }
@@ -2411,26 +2434,20 @@ void VolumeController::close()
         disconnect(m_worker, nullptr, this, nullptr);
         m_worker->requestStop();
 
-        QEventLoop cleanupLoop;
-        bool cleanupDone = false;
-        connect(m_worker, &PaWorker::cleanupFinished, &cleanupLoop,
-                [&]()
-                {
-                    cleanupDone = true;
-                    cleanupLoop.quit();
-                });
-        QTimer::singleShot(2500, &cleanupLoop, &QEventLoop::quit);
-
-        QMetaObject::invokeMethod(m_worker, "cleanup", Qt::QueuedConnection);
-        cleanupLoop.exec();
-        if (!cleanupDone) qWarning() << "[VolumeController] PA cleanup did not finish in 2.5s";
-
-        m_paThread->quit();
+        // Join after cleanup has run in the owning thread. Never terminate it
+        // while it might still hold a PulseAudio lock or reference Config.
+        QMetaObject::invokeMethod(
+            m_worker,
+            [worker = m_worker, thread = m_paThread]()
+            {
+                worker->cleanup();
+                thread->quit();
+            },
+            Qt::QueuedConnection);
         if (!m_paThread->wait(2000))
         {
-            qWarning() << "[VolumeController] PA thread did not quit in 2s — terminating";
-            m_paThread->terminate();
-            m_paThread->wait(500);
+            qWarning() << "[VolumeController] Waiting for audio cleanup";
+            m_paThread->wait();
         }
         m_paThread = nullptr;
         // m_worker deleted via QThread::finished → deleteLater

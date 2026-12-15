@@ -1,15 +1,19 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QActionEvent>
 #include <QApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
+#include <QDBusVirtualObject>
+#include <QTest>
 #include <QEventLoop>
 #include <QFile>
 #include <QMenu>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QSystemTrayIcon>
 #include <QTemporaryDir>
@@ -162,6 +166,22 @@ TEST_F(TrayDbusTest, BinaryTargetMatchesDisplayNameWhenAppListWasEmpty)
 }
 } // namespace
 
+TEST(TrayOwnership, DestructionReleasesContextMenu)
+{
+    QTemporaryDir tmp;
+    Config config(tmp.path());
+    TestVolumeController volume;
+    QPointer<QMenu> menu;
+    {
+        TrayApp tray(&config, &volume, nullptr);
+        auto* icon = tray.findChild<QSystemTrayIcon*>();
+        ASSERT_NE(icon, nullptr);
+        menu = icon->contextMenu();
+        ASSERT_FALSE(menu.isNull());
+    }
+    EXPECT_TRUE(menu.isNull());
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
@@ -170,4 +190,115 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+TEST_F(TrayDbusTest, RefreshKeepsOnlyOneSceneMenuAndNoStaleActions)
+{
+    auto* icon = tray.findChild<QSystemTrayIcon*>();
+    ASSERT_NE(icon, nullptr);
+    auto* root = icon->contextMenu();
+    ASSERT_NE(root, nullptr);
+    AudioScene scene;
+    scene.id = QStringLiteral("meeting");
+    scene.targets = {SceneTarget{QStringLiteral("Spotify"), 10, false, std::nullopt}};
+    for (int i = 0; i < 50; ++i)
+    {
+        scene.name = QString::number(i);
+        config.setScenes({scene});
+        emit volume.appsReady(volume.apps);
+        const auto menus = root->findChildren<QMenu*>();
+        ASSERT_EQ(menus.size(), 1);
+        ASSERT_TRUE(root->actions().contains(menus.first()->menuAction()));
+        const auto actions = menus.first()->actions();
+        ASSERT_EQ(actions.size(), 1);
+        EXPECT_EQ(actions.first()->text(), scene.name);
+    }
+    config.setScenes({});
+    tray.rebuildMenu();
+    for (QMenu* menu : root->findChildren<QMenu*>())
+    {
+        EXPECT_FALSE(root->actions().contains(menu->menuAction()));
+        EXPECT_TRUE(menu->actions().isEmpty());
+    }
+}
+
+TEST_F(TrayDbusTest, AppRefreshPreservesExportedSceneAction)
+{
+    auto* icon = tray.findChild<QSystemTrayIcon*>();
+    ASSERT_NE(icon, nullptr);
+    auto* root = icon->contextMenu();
+    ASSERT_NE(root, nullptr);
+    AudioScene scene;
+    scene.id = QStringLiteral("meeting");
+    scene.targets = {SceneTarget{QStringLiteral("Spotify"), 10, false, std::nullopt}};
+    config.setScenes({scene});
+    tray.rebuildMenu();
+    QPointer<QMenu> menu = root->findChild<QMenu*>();
+    ASSERT_TRUE(menu);
+    ASSERT_EQ(menu->actions().size(), 1);
+    QPointer<QAction> entry = menu->actions().first();
+    // Removing and reinserting the same QAction also changes its D-Bus ID.
+    class RemovalObserver final : public QObject
+    {
+      public:
+        QAction* watched = nullptr;
+        bool removed = false;
+        bool eventFilter(QObject*, QEvent* e) override
+        {
+            if (e->type() == QEvent::ActionRemoved &&
+                static_cast<QActionEvent*>(e)->action() == watched)
+                removed = true;
+            return false;
+        }
+    } observer;
+    observer.watched = menu->menuAction();
+    root->installEventFilter(&observer);
+    volume.apps.clear();
+    emit volume.appsReady(volume.apps);
+    tray.setDisplayedApp(QStringLiteral("Spotify"));
+    root->removeEventFilter(&observer);
+    EXPECT_FALSE(observer.removed);
+    ASSERT_TRUE(menu);
+    ASSERT_TRUE(entry);
+    EXPECT_EQ(menu->actions().first(), entry.data());
+    config.setScenes({});
+    tray.rebuildMenu();
+    EXPECT_TRUE(entry.isNull());
+    config.setScenes({scene});
+    tray.rebuildMenu();
+    ASSERT_EQ(root->findChildren<QMenu*>().size(), 1);
+    EXPECT_TRUE(root->actions().contains(root->findChild<QMenu*>()->menuAction()));
+}
+
+TEST_F(TrayDbusTest, HiddenVolumeNotificationDoesNotWaitForTraylessServer)
+{
+    class NotificationServer final : public QDBusVirtualObject
+    {
+      public:
+        QDBusMessage received;
+        QString introspect(const QString&) const override
+        {
+            return {};
+        }
+        bool handleMessage(const QDBusMessage& message, const QDBusConnection&) override
+        {
+            if (message.member() != QStringLiteral("Notify")) return false;
+            received = message;
+            return true;
+        }
+    } notifications;
+    const auto service = QStringLiteral("org.freedesktop.Notifications");
+    const auto path = QStringLiteral("/org/freedesktop/Notifications");
+    ASSERT_TRUE(client.registerVirtualObject(path, &notifications));
+    ASSERT_TRUE(client.registerService(service));
+    emit volume.hiddenVolumeDetected(QStringLiteral("Spotify"), 0.25, 1.0, 0.63);
+    const bool delivered = QTest::qWaitFor(
+        [&] { return notifications.received.type() == QDBusMessage::MethodCallMessage; }, 1000);
+    client.unregisterService(service);
+    client.unregisterObject(path);
+    ASSERT_TRUE(delivered);
+    EXPECT_FALSE(notifications.received.isReplyRequired());
+    EXPECT_EQ(notifications.received.signature(), QStringLiteral("susssasa{sv}i"));
+    EXPECT_TRUE(
+        notifications.received.arguments().at(4).toString().contains(QStringLiteral("Spotify")));
 }
