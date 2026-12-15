@@ -217,6 +217,7 @@ class InputHandler : public QThread
     Q_OBJECT
   public:
     explicit InputHandler(QObject* parent = nullptr);
+    ~InputHandler() override;
 
     void setProfiles(const QList<Profile>& profiles);
     QList<Profile> currentProfiles() const;
@@ -243,7 +244,7 @@ class InputHandler : public QThread
     // Restart with the same device path and current profile config.
     void restart();
 
-    // Stop the event loop and wait for the thread to finish.
+    // Called by the owner thread. Returns only after device cleanup and thread exit.
     void stop();
 
   signals:

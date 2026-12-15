@@ -462,12 +462,12 @@ void handleUinputOutputEvent(EvdevDevice* dev, const input_event& ev)
     mirrorLedToPhysical(dev, ev.code, ev.value != 0);
 }
 
-bool drainUinputOutput(EvdevDevice* dev)
+bool drainUinputOutput(EvdevDevice* dev, const std::atomic<bool>& running)
 {
     const int fd = dev ? dev->uinputFd() : -1;
     if (fd < 0) return false;
 
-    while (true)
+    while (running)
     {
         input_event ev{};
         const ssize_t n = ::read(fd, &ev, sizeof(ev));
@@ -485,6 +485,7 @@ bool drainUinputOutput(EvdevDevice* dev)
             qWarning() << "[InputHandler] Cannot read uinput output event:" << strerror(errno);
         return false;
     }
+    return true;
 }
 
 void syncPhysicalLedsFromUinput(EvdevDevice* dev)
@@ -735,6 +736,11 @@ InputHandler::InputHandler(QObject* parent) : QThread(parent)
     m_profiles = {def};
 }
 
+InputHandler::~InputHandler()
+{
+    stop();
+}
+
 void InputHandler::setProfiles(const QList<Profile>& profiles)
 {
     QMutexLocker lock(&m_profilesMutex);
@@ -805,12 +811,18 @@ void InputHandler::stop()
 {
     m_running = false;
     quit();
-    wait(2000);
+    if (!wait(2000))
+    {
+        qWarning() << "[InputHandler] Waiting for input device cleanup";
+        // evdev/uinput close can outlive the warning deadline. Neither the
+        // QThread nor its device state may be destroyed or reused before join.
+        wait();
+    }
 }
 
 void InputHandler::run()
 {
-    if (m_devicePath.isEmpty()) return;
+    if (!m_running || m_devicePath.isEmpty()) return;
     QElapsedTimer startupTimer;
     startupTimer.start();
     constexpr qint64 kMirrorWarmupMs = 500;
@@ -1142,6 +1154,7 @@ void InputHandler::run()
             m_running = false;
             break;
         }
+        if (!m_running) break;
         syncStartupLedsIfDue();
         if (hotplugRescanAtMs > 0 && QDateTime::currentMSecsSinceEpoch() >= hotplugRescanAtMs)
         {
@@ -1160,7 +1173,7 @@ void InputHandler::run()
                 attachDevice(path, exclusive);
             }
         }
-        for (int i = 0; i < n; ++i)
+        for (int i = 0; i < n && m_running; ++i)
         {
             auto* source = static_cast<PollSource*>(events[i].data.ptr);
             if (!source) continue;
@@ -1168,7 +1181,7 @@ void InputHandler::run()
             {
                 alignas(inotify_event) char buf[4096];
                 bool sawEventNode = false;
-                while (true)
+                while (m_running)
                 {
                     const ssize_t len = ::read(source->fd, buf, sizeof(buf));
                     if (len <= 0) break;
@@ -1205,20 +1218,22 @@ void InputHandler::run()
             }
             if (source->type == PollSource::Type::UinputOutput)
             {
-                if (!drainUinputOutput(source->dev)) detachDevice(source->dev);
+                if (!drainUinputOutput(source->dev, m_running)) detachDevice(source->dev);
                 continue;
             }
 
             auto* e = source->dev;
             input_event ev{};
-            int rc;
-            while ((rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_NORMAL, &ev)) >= 0)
+            int rc = 0;
+            while (m_running &&
+                   (rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_NORMAL, &ev)) >= 0)
             {
                 if (rc == LIBEVDEV_READ_STATUS_SYNC)
                 {
-                    while ((rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_SYNC, &ev)) >= 0)
+                    while (m_running &&
+                           (rc = libevdev_next_event(e->dev(), LIBEVDEV_READ_FLAG_SYNC, &ev)) >= 0)
                         forwardUinputEvent(e, ev);
-                    if (rc != -EAGAIN) break;
+                    if (!m_running || rc != -EAGAIN) break;
                     refreshModifiers(e);
                     continue;
                 }
