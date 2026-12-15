@@ -11,11 +11,14 @@
 
 #include <QApplication>
 #include <QCursor>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QActionGroup>
 #include <QAction>
 #include <QIcon>
+#include <algorithm>
 
 TrayApp::TrayApp(Config* config, VolumeController* volumeCtrl, InputHandler* inputHandler,
                  QObject* parent)
@@ -49,9 +52,7 @@ TrayApp::~TrayApp()
 // ─── Menu ─────────────────────────────────────────────────────────────────────
 void TrayApp::buildMenu()
 {
-    m_menu->clear();
-    for (QAction* a : m_appGroup->actions()) m_appGroup->removeAction(a);
-    m_appActions.clear();
+    m_menuLanguage = currentLanguage();
 
     m_menu->addSection(::tr(QStringLiteral("tray.section.audio_app")));
     populateAppList();
@@ -64,9 +65,8 @@ void TrayApp::buildMenu()
     QAction* changeAppAct = m_menu->addAction(::tr(QStringLiteral("tray.action.change_app")));
     connect(changeAppAct, &QAction::triggered, this, &TrayApp::openAppSelector);
 
+    m_sceneBoundary = m_menu->addSeparator();
     populateScenesMenu();
-
-    m_menu->addSeparator();
 
     QAction* deviceAct = m_menu->addAction(::tr(QStringLiteral("tray.action.change_device")));
     connect(deviceAct, &QAction::triggered, this, &TrayApp::deviceChangeRequested);
@@ -125,19 +125,38 @@ void TrayApp::populateAppList()
 
 void TrayApp::populateScenesMenu()
 {
-    // Clearing the parent removes the menu action but keeps its child QMenu.
-    if (m_scenesMenu) m_scenesMenu->clear();
     const auto scenes = m_config->scenes();
-    if (scenes.isEmpty()) return;
+    if (scenes.isEmpty())
+    {
+        delete m_scenesMenu;
+        m_scenesMenu = nullptr;
+        return;
+    }
 
-    if (!m_scenesMenu) m_scenesMenu = new QMenu(m_menu);
-    m_scenesMenu->setTitle(::tr(QStringLiteral("tray.action.apply_scene")));
-    m_menu->addMenu(m_scenesMenu);
+    // Plasma exports a submenu by action ID. Detaching and reattaching it
+    // leaves LayoutUpdated referring to the previous ID.
+    if (!m_scenesMenu)
+    {
+        m_scenesMenu = new QMenu(::tr(QStringLiteral("tray.action.apply_scene")), m_menu);
+        m_menu->insertMenu(m_sceneBoundary, m_scenesMenu);
+    }
+    const auto actions = m_scenesMenu->actions();
+    if (actions.size() == scenes.size() &&
+        std::equal(actions.cbegin(), actions.cend(), scenes.cbegin(),
+                   [](const QAction* action, const AudioScene& scene)
+                   {
+                       return action->data().toString() == scene.id &&
+                              action->text() == (scene.name.isEmpty() ? scene.id : scene.name);
+                   }))
+        return;
+
+    m_scenesMenu->clear();
     for (const AudioScene& scene : scenes)
     {
         const QString id = scene.id;
         const QString label = scene.name.isEmpty() ? scene.id : scene.name;
         QAction* act = m_scenesMenu->addAction(label);
+        act->setData(id);
         connect(act, &QAction::triggered, this, [this, id]() { onApplyScene(id); });
     }
 }
@@ -158,8 +177,21 @@ void TrayApp::onHiddenVolumeDetected(const QString& app, double rawVolume, doubl
                              .arg(percent(rawVolume))
                              .arg(percent(visibleVolume))
                              .arg(percent(effectiveVolume));
-    m_tray->showMessage(::tr(QStringLiteral("warn.hidden_volume.title")), text,
-                        QSystemTrayIcon::Warning, 10000);
+    const auto title = ::tr(QStringLiteral("warn.hidden_volume.title"));
+    if (QSystemTrayIcon::isSystemTrayAvailable())
+    {
+        m_tray->showMessage(title, text, QSystemTrayIcon::Warning, 10000);
+        return;
+    }
+
+    // Without a tray host Qt can wait synchronously for the notification daemon.
+    auto message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"),
+                                                  QStringLiteral("/org/freedesktop/Notifications"),
+                                                  QStringLiteral("org.freedesktop.Notifications"),
+                                                  QStringLiteral("Notify"));
+    message << QStringLiteral("Keyboard Volume App") << 0u << QStringLiteral("dialog-warning")
+            << title << text.toHtmlEscaped() << QStringList{} << QVariantMap{} << 10000;
+    QDBusConnection::sessionBus().send(message);
 }
 
 void TrayApp::onRefresh()
@@ -217,7 +249,20 @@ void TrayApp::openAbout()
 
 void TrayApp::rebuildMenu()
 {
-    buildMenu();
+    m_appActions.clear();
+    if (m_menuLanguage != currentLanguage())
+    {
+        delete m_scenesMenu;
+        m_scenesMenu = nullptr;
+        m_menu->clear();
+        buildMenu();
+        return;
+    }
+
+    const auto apps = m_appGroup->actions();
+    qDeleteAll(apps);
+    populateAppList();
+    populateScenesMenu();
 }
 
 QString TrayApp::currentApp() const
