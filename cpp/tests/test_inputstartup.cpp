@@ -273,6 +273,7 @@ extern "C"
         if (rc != sizeof(*ev)) return -EAGAIN;
         ++processed[sources.at(fd).id];
         if (ev->type == EV_KEY) libevdev_set_event_value(dev, ev->type, ev->code, ev->value);
+        if (ev->type == EV_SYN && ev->code == SYN_DROPPED) return LIBEVDEV_READ_STATUS_SYNC;
         return LIBEVDEV_READ_STATUS_SUCCESS;
     }
     int __wrap_libevdev_has_event_pending(libevdev* dev)
@@ -399,7 +400,7 @@ TEST(Startup, SingleCapabilityScanKeepsUnboundSiblingsPassive)
     reset();
     const auto candidates = findHotkeyDevices("/dev/input/event0", {KEY_VOLUMEUP});
     ASSERT_EQ(candidates.size(), 3);
-    EXPECT_EQ(opens, 4); // primary identity plus one scan of the three nodes
+    EXPECT_EQ(opens, 3); // a single capability scan of the three nodes
     EXPECT_TRUE(candidates[0].second);
     EXPECT_FALSE(candidates[1].second);
     EXPECT_TRUE(candidates[2].second);
@@ -635,6 +636,33 @@ TEST(Startup, PollFailureLeavesPhysicalInputUntouched)
     app.handler.stop();
     EXPECT_EQ(grabs, 0);
 }
+TEST(Startup, RecoversModifierReleaseAfterSync)
+{
+    reset();
+    Running app;
+    Profile p;
+    p.id = QStringLiteral("shift");
+    p.modifiers = {Modifier::Shift};
+    p.hotkeys.volumeUp = KEY_VOLUMEUP;
+    app.handler.setProfiles({p});
+    std::atomic<int> hits{0};
+    QObject::connect(
+        &app.handler, &InputHandler::volume_up, &app.handler, [&](const QString&) { ++hits; },
+        Qt::DirectConnection);
+    app.handler.startDevice(QStringLiteral("/dev/input/event0"));
+    ASSERT_TRUE(waitFor([] { return active() == 2; }));
+    send(1, EV_KEY, KEY_LEFTSHIFT, 1);
+    ASSERT_TRUE(waitFor([] { return processed[1] >= 2; }));
+    send(1, EV_SYN, SYN_DROPPED, 0);
+    send(1, EV_KEY, KEY_LEFTSHIFT, 0);
+    ASSERT_TRUE(waitFor([] { return processed[1] >= 6; }));
+    send(0, EV_KEY, KEY_VOLUMEUP, 1);
+    send(0, EV_KEY, KEY_VOLUMEUP, 0);
+    ASSERT_TRUE(waitFor([] { return processed[0] >= 4; }));
+    app.handler.stop();
+    EXPECT_EQ(hits, 0);
+}
+
 int main(int argc, char** argv)
 {
     for (const char* path : {"/dev/input/event0", "/dev/input/event1", "/dev/input/event2"})
