@@ -29,6 +29,7 @@ QVariant hotkeyBindingVariant(const HotkeyBinding& binding)
 DbusInterface::DbusInterface(Config* config, VolumeController* volumeCtrl, QObject* parent)
     : QObject(parent), m_config(config), m_volumeCtrl(volumeCtrl)
 {
+    m_appCycleClock.start();
     m_activeApp = m_config->defaultProfile().primaryApp();
     m_volumeStep = m_config->volumeStep();
     m_progressEnabled = m_config->osd().progressEnabled;
@@ -64,6 +65,7 @@ DbusInterface::DbusInterface(Config* config, VolumeController* volumeCtrl, QObje
     connect(m_volumeCtrl, &VolumeController::appsReady, this,
             [this](const QList<AudioApp>& apps)
             {
+                m_cycleApps = apps;
                 QStringList names;
                 names.reserve(apps.size());
                 for (const auto& a : apps) names.append(a.name);
@@ -147,8 +149,17 @@ void DbusInterface::setMuted(bool muted)
 
 void DbusInterface::setActiveApp(const QString& name)
 {
-    if (m_activeApp == name && !m_focusedAppActive) return;
-    if (!m_apps.contains(name) && !m_apps.isEmpty())
+    setActiveAppInternal(name, false);
+}
+
+void DbusInterface::setActiveAppInternal(const QString& name, bool allowSnapshotApp)
+{
+    if (m_activeApp == name && !m_focusedAppActive)
+    {
+        if (allowSnapshotApp) emit manualAppSelected(name);
+        return;
+    }
+    if (!allowSnapshotApp && !m_apps.contains(name) && !m_apps.isEmpty())
     {
         qDebug() << "[DbusInterface] unknown app:" << name;
         return;
@@ -272,6 +283,43 @@ void DbusInterface::RefreshApps()
     m_volumeCtrl->listApps(true);
 }
 
+QString DbusInterface::cycleActiveAppAt(int direction, qint64 nowMs)
+{
+    const auto keyFor = [](const AudioApp& app)
+    { return app.binary.isEmpty() ? app.name : app.binary; };
+    QStringList keys;
+    keys.reserve(m_cycleApps.size());
+    QString currentKey = m_activeApp;
+    bool matchedKey = false;
+    for (const AudioApp& app : m_cycleApps)
+    {
+        const QString key = keyFor(app);
+        keys.append(key);
+        if (key.compare(m_activeApp, Qt::CaseInsensitive) == 0)
+        {
+            currentKey = key;
+            matchedKey = true;
+        }
+        else if (!matchedKey && app.name.compare(m_activeApp, Qt::CaseInsensitive) == 0)
+            currentKey = key;
+    }
+    QString next = m_appCycler.step(keys, currentKey, direction, nowMs);
+    if (next.isEmpty()) return {};
+    setActiveAppInternal(next, true);
+    if (m_volumeCtrl) m_volumeCtrl->queryVolume(next);
+    return next;
+}
+
+void DbusInterface::NextActiveApp()
+{
+    (void)cycleActiveAppAt(+1, m_appCycleClock.elapsed());
+}
+
+void DbusInterface::PreviousActiveApp()
+{
+    (void)cycleActiveAppAt(-1, m_appCycleClock.elapsed());
+}
+
 void DbusInterface::setMprisClient(MprisClient* client)
 {
     m_mpris = client;
@@ -320,6 +368,8 @@ QVariantList DbusInterface::buildProfilesProp() const
         hk[QStringLiteral("volume_down")] = hotkeyBindingVariant(p.hotkeys.volumeDown);
         hk[QStringLiteral("mute")] = hotkeyBindingVariant(p.hotkeys.mute);
         hk[QStringLiteral("show")] = hotkeyBindingVariant(p.hotkeys.show);
+        hk[QStringLiteral("next_app")] = hotkeyBindingVariant(p.hotkeys.nextApp);
+        hk[QStringLiteral("prev_app")] = hotkeyBindingVariant(p.hotkeys.prevApp);
 
         QVariantMap ducking;
         ducking[QStringLiteral("enabled")] = p.ducking.enabled;

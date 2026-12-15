@@ -1,5 +1,8 @@
 #pragma once
+#include "appcycler.h"
+#include "audioapp.h"
 #include "config.h" // Profile
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -93,6 +96,10 @@ class DbusInterface : public QObject
     void onActiveAppChanged(const QString& name);
     void setFocusedApp(const QString& name);
 
+    // Cycle ActiveApp using a 500 ms frozen snapshot window. Exposed as helper
+    // so tests can drive deterministic timestamps.
+    QString cycleActiveAppAt(int direction, qint64 nowMs);
+
   public slots:
     Q_SCRIPTABLE void VolumeUp();
     Q_SCRIPTABLE void VolumeDown();
@@ -100,6 +107,8 @@ class DbusInterface : public QObject
     Q_SCRIPTABLE void SetMute(bool muted);
     Q_SCRIPTABLE void ToggleDucking();
     Q_SCRIPTABLE void RefreshApps();
+    Q_SCRIPTABLE void NextActiveApp();
+    Q_SCRIPTABLE void PreviousActiveApp();
 
     // Per-profile volume control. Routes to the profile's app regardless of
     // ActiveApp. Silently no-op if the profile is unknown or has no app.
@@ -145,6 +154,7 @@ class DbusInterface : public QObject
     Q_SCRIPTABLE void appStopped(const QString& name, const QString& binary);
 
   private:
+    void setActiveAppInternal(const QString& name, bool allowSnapshotApp);
     // Build the QVariantList wire representation from current Config profiles.
     QVariantList buildProfilesProp() const;
     QVariantList buildScenesProp() const;
@@ -163,6 +173,7 @@ class DbusInterface : public QObject
     bool m_muted = false;
     QString m_activeApp;
     QStringList m_apps;
+    QList<AudioApp> m_cycleApps;
     int m_volumeStep = 5;
     bool m_progressEnabled = false;
     bool m_autoProfileSwitch = false;
@@ -170,4 +181,6 @@ class DbusInterface : public QObject
     QVariantList m_profilesProp;
     QVariantList m_scenesProp;
     QVariantList m_sinksProp;
+    AppCycler m_appCycler;
+    QElapsedTimer m_appCycleClock;
 };

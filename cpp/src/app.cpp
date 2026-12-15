@@ -107,6 +107,16 @@ void App::connectSignals()
             [this](const QString& id) { onDuckingToggle(id); });
     connect(m_input, &InputHandler::show_volume, this,
             [this](const QString& id) { onShowVolume(id); });
+    connect(m_input, &InputHandler::next_app, this,
+            [this](const QString&)
+            {
+                if (m_dbus) m_dbus->NextActiveApp();
+            });
+    connect(m_input, &InputHandler::prev_app, this,
+            [this](const QString&)
+            {
+                if (m_dbus) m_dbus->PreviousActiveApp();
+            });
 
     // Input → media (global, MPRIS dispatch via MprisClient)
     connect(m_input, &InputHandler::media_play_pause, m_mpris, &MprisClient::playPause);
@@ -535,6 +545,15 @@ void App::initDbus()
             Qt::QueuedConnection);
     connect(m_input, &InputHandler::deviceDisconnected, m_dbus,
             &DbusInterface::notifyDeviceDisconnected, Qt::QueuedConnection);
+    const auto clearFocusTarget = [this](const QString&)
+    {
+        m_autoActiveApp.clear();
+        m_lastActivatedProfileId.clear();
+        m_lastActivatedRouteApp.clear();
+        if (m_mpris) m_mpris->setPreferredApp({});
+    };
+    connect(m_dbus, &DbusInterface::manualAppSelected, this, clearFocusTarget);
+    connect(m_tray, &TrayApp::appChanged, this, clearFocusTarget);
     m_tray->connectDbus(m_dbus);
     connect(m_tray, &TrayApp::settingsChanged, m_dbus, &DbusInterface::reloadProfiles);
     connect(m_tray, &TrayApp::settingsChanged, m_dbus, &DbusInterface::reloadProgressEnabled);
