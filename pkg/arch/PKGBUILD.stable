@@ -19,6 +19,7 @@ sha256sums=('SKIP')
 build() {
     cmake -S "${pkgname}-${pkgver}/cpp" -B build \
         -DCMAKE_BUILD_TYPE=Release \
+        -DKVA_VERSION="${pkgver}" \
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DBUILD_TESTING=OFF
     cmake --build build -j"$(nproc)"

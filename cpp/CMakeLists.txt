@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(keyboard-volume-app VERSION 0.3.1 LANGUAGES C CXX)
+if(NOT DEFINED KVA_VERSION)
+    set(KVA_VERSION "${PROJECT_VERSION}")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,7 +71,7 @@ set(SOURCES
 add_executable(keyboard-volume-app ${SOURCES})
 
 target_compile_definitions(keyboard-volume-app PRIVATE
-    APP_VERSION="${PROJECT_VERSION}"
+    APP_VERSION="${KVA_VERSION}"
 )
 
 target_include_directories(keyboard-volume-app PRIVATE
@@ -161,7 +164,7 @@ add_executable(kv-ctl
 )
 
 target_compile_definitions(kv-ctl PRIVATE
-    APP_VERSION="${PROJECT_VERSION}"
+    APP_VERSION="${KVA_VERSION}"
 )
 
 target_include_directories(kv-ctl PRIVATE

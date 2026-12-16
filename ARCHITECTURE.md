@@ -938,12 +938,16 @@ On Release builds it also runs CPack (`DEB`/`RPM`) and uploads the packages as
 workflow artifacts.
 
 Tagged releases use `.github/workflows/release.yml` (`on.push.tags: v*`). That
-workflow builds CPack `.deb`/`.rpm` on Ubuntu, builds an Arch `.pkg.tar.zst` in
+workflow builds the CPack `.deb` on Ubuntu. Both CI and release call
+`rpm.yml` to build against Fedora 45 libraries and install the RPM in a clean
+Fedora container before upload. This keeps the TagLib ABI aligned with the target.
+The release workflow also builds an Arch `.pkg.tar.zst` in
 an `archlinux:base-devel` container, writes combined `SHA256SUMS.txt`, and
 publishes a GitHub Release whose body is the matching section of `CHANGELOG.md`
 (no auto-generated PR dump). Project version comes from
 `project(... VERSION ...)` in `cpp/CMakeLists.txt` (injected as `APP_VERSION` /
-`CPACK_PACKAGE_VERSION`).
+`CPACK_PACKAGE_VERSION`). For a local candidate pass `-DKVA_VERSION=0.3.2~rc3`
+to CMake. The Arch recipe passes its own pkgver (e.g. `0.3.2rc3`).
 `clang-tidy` runs in CI as a blocking check ("Clang-Tidy changed C++ files") on
 changed `.cpp`/`.cc`/`.cxx` files under `cpp/src` and `cpp/tests`, with
 `WarningsAsErrors: "*"` configured in `.clang-tidy` at the repo root. When
