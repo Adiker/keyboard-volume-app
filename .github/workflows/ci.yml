@@ -132,7 +132,7 @@ jobs:
 
       - name: Build generated headers and automoc files
         run: |
-          cmake --build cpp/build-tidy -j$(nproc)
+          cmake --build cpp/build-tidy -j"$(nproc)"
           # Deduplicate compile_commands.json by canonical source path (preferring
           # the primary app target over duplicate test target entries) so clang-tidy
           # analyzes each changed translation unit once instead of up to 11 times.
