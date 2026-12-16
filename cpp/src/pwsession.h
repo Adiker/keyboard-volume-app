@@ -50,6 +50,7 @@ struct PipeWireSession
     // Accessed only while holding the PipeWire loop lock.
     uint32_t activeProxyId = SPA_ID_INVALID;
     bool activeProxyError = false;
+    std::optional<int> writeSeq;
 
     PipeWireSession();
     ~PipeWireSession();

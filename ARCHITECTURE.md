@@ -354,6 +354,11 @@ All PulseAudio/PipeWire operations run on a dedicated `PaWorker` thread (moved v
 
 `toggleDucking(keepApp, duckVolume)` is manual per-profile Focus Audio: first call snapshots every active or idle stream except `keepApp` independently, including exact visible channel values, and lowers them to `duckVolume`; the next call restores each stream's channels. Normal shutdown attempts the same restore during either fade and while ducking is active, with a 1500 ms deadline between writes. Each snapshot keeps its stream identity through reconnect. PipeWire writes require the original object's serial and connection generation. For native PulseAudio, a reconnect to the same server preserves the original client and stream indexes, scoped by the server cookie. After a server restart, application and media metadata must identify a stream uniquely in both snapshots. Ambiguous replacements are left untouched. If the original representation contained a hidden raw multiplier, the snapshot folds it into the restored visible channels so normalization preserves the former effective gain. Ducking changes only volume, not mute.
 
+An unrelated stream may disappear during PipeWire enumeration or proxy teardown.
+A core ENOENT for that resource does not invalidate the connection generation.
+A failed write still fails its own request. Disconnects invalidate old snapshots.
+
+
 4-level fallback strategy (in hot-path order):
 
 1. **Active sink input** — enumerate through libpulse, then on pipewire-pulse use the exact `object.id` to write visible channel volume through libpipewire; native PulseAudio stays on `pa_context_set_sink_input_volume`

@@ -22,10 +22,10 @@ int main(int argc, char** argv)
     }
     if (args.size() != 3 ||
         (args[1] != QStringLiteral("inspect") && args[1] != QStringLiteral("reuse") &&
-         args[1] != QStringLiteral("identity")))
+         args[1] != QStringLiteral("identity") && args[1] != QStringLiteral("restore")))
     {
         QTextStream(stderr)
-            << "usage: pw_volume_test_helper inspect|reuse|identity NODE_ID | snapshot\n";
+            << "usage: pw_volume_test_helper inspect|reuse|identity|restore NODE_ID | snapshot\n";
         return 2;
     }
 
@@ -44,6 +44,29 @@ int main(int argc, char** argv)
         if (!secondRead || firstGeneration == 0 || secondGeneration != firstGeneration) return 1;
         QTextStream(stdout) << "connection_generation=" << firstGeneration << " reused=true\n";
         return 0;
+    }
+
+    if (args[1] == QStringLiteral("restore"))
+    {
+        // A stale registry entry for an unrelated stream must not invalidate
+        // the connection generation protecting the ducking snapshot.
+        const auto write = [&](const QList<double>& channels)
+        {
+            return backend.setVisibleChannelVolumes(nodeId, channels, node->objectSerial,
+                                                    node->connectionGeneration);
+        };
+        if (!write({0.2, 0.2})) return 1;
+        constexpr uint32_t missing = 0x7ffffffeU;
+        if (backend.readNode(missing) || backend.setVisibleChannelVolumes(missing, {0.5, 0.5}))
+            return 1;
+        if (!write({0.6, 0.8})) return 1;
+        const auto restored = backend.readNode(nodeId);
+        if (!restored || restored->connectionGeneration != node->connectionGeneration ||
+            restored->objectSerial != node->objectSerial || restored->channelVolumes.size() != 2 ||
+            qAbs(restored->channelVolumes[0] - 0.216) > 0.001 ||
+            qAbs(restored->channelVolumes[1] - 0.512) > 0.001)
+            return 1;
+        return write({1.0, 1.0}) ? 0 : 1;
     }
 
     if (args[1] == QStringLiteral("identity"))

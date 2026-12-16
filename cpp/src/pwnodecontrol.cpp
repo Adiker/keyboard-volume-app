@@ -218,11 +218,14 @@ bool setNodeProps(PipeWireSession& session, uint32_t nodeId, std::optional<doubl
     session.activeProxyId = proxyId;
     session.activeProxyError = false;
     bool ok = false;
-    if (param && pw_node_set_param(node, SPA_PARAM_Props, 0, param) >= 0)
+    const int seq = param ? pw_node_set_param(node, SPA_PARAM_Props, 0, param) : -1;
+    if (seq >= 0)
     {
+        session.writeSeq = seq;
         const bool synced = session.sync(kPwSyncTimeoutMs);
         if (!synced && sessionFailed) *sessionFailed = true;
         ok = synced && !session.activeProxyError;
+        session.writeSeq.reset();
     }
 
     session.activeProxyId = SPA_ID_INVALID;
