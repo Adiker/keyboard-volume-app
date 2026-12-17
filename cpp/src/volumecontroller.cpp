@@ -73,15 +73,17 @@ void VolumeController::close()
         // A busy event loop can consume cleanup before postEvent() has finished
         // waking its dispatcher. Keep that dispatcher alive until posting returns.
         QSemaphore posted;
-        const bool queued = QMetaObject::invokeMethod(
-            m_worker,
-            [worker = m_worker, thread = m_paThread, &posted]()
+        // Use the worker context so cleanup can quit while the owner waits.
+        // cleanup() also emits during destruction. Consume the permit only once.
+        connect(
+            m_worker, &PaWorker::cleanupFinished, m_worker,
+            [thread = m_paThread, &posted]()
             {
-                worker->cleanup();
                 posted.acquire();
                 thread->quit();
             },
-            Qt::QueuedConnection);
+            Qt::SingleShotConnection);
+        const bool queued = QMetaObject::invokeMethod(m_worker, "cleanup", Qt::QueuedConnection);
         posted.release();
         if (!queued)
         {
