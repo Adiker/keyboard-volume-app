@@ -346,11 +346,18 @@ inline QString matchBinaryToApp(const QString &binary, const QList<AudioApp> &ap
 
 `volumecontroller.h/cpp` is a thin main-thread Qt facade (`QThread` lifecycle, caches, `QMetaObject::invokeMethod` dispatch). `paworker.h/cpp` implements `PaWorker`, `pawatcherthread.h/cpp` implements `PaWatcherThread`, and `pabackend_helpers.h/cpp` holds shared PA callback data and volume/stream-restore helpers in namespace `pabackend`.
 
+During shutdown, `VolumeController::close()` posts cleanup to the audio worker. The worker waits for the posting call to return before quitting its event loop. This keeps the Qt dispatcher alive through the final wake-up even if cleanup has already finished. The controller joins the audio thread before the local semaphore goes out of scope.
+
 The PulseAudio operation state callback wakes the waiting worker on completion or cancellation. The worker checks for shutdown at most 20 ms apart while waiting and removes the callback under the mainloop lock before the semaphore leaves scope.
 
 All PulseAudio/PipeWire operations run on a dedicated `PaWorker` thread (moved via `moveToThread`). The public API is **async**: `changeVolume`/`toggleMute`/`toggleDucking` post work via `QMetaObject::invokeMethod`; results come back as signals.
 
 `toggleDucking(keepApp, duckVolume)` is manual per-profile Focus Audio: first call snapshots every active or idle stream except `keepApp` independently, including exact visible channel values, and lowers them to `duckVolume`; the next call restores each stream's channels. Normal shutdown attempts the same restore during either fade and while ducking is active, with a 1500 ms deadline between writes. Each snapshot keeps its stream identity through reconnect. PipeWire writes require the original object's serial and connection generation. For native PulseAudio, a reconnect to the same server preserves the original client and stream indexes, scoped by the server cookie. After a server restart, application and media metadata must identify a stream uniquely in both snapshots. Ambiguous replacements are left untouched. If the original representation contained a hidden raw multiplier, the snapshot folds it into the restored visible channels so normalization preserves the former effective gain. Ducking changes only volume, not mute.
+
+An unrelated stream may disappear during PipeWire enumeration or proxy teardown.
+A core ENOENT for that resource does not invalidate the connection generation.
+A failed write still fails its own request. Disconnects invalidate old snapshots.
+
 
 4-level fallback strategy (in hot-path order):
 
@@ -936,12 +943,16 @@ On Release builds it also runs CPack (`DEB`/`RPM`) and uploads the packages as
 workflow artifacts.
 
 Tagged releases use `.github/workflows/release.yml` (`on.push.tags: v*`). That
-workflow builds CPack `.deb`/`.rpm` on Ubuntu, builds an Arch `.pkg.tar.zst` in
+workflow builds the CPack `.deb` on Ubuntu. Both CI and release call
+`rpm.yml` to build against Fedora 45 libraries and install the RPM in a clean
+Fedora container before upload. This keeps the TagLib ABI aligned with the target.
+The release workflow also builds an Arch `.pkg.tar.zst` in
 an `archlinux:base-devel` container, writes combined `SHA256SUMS.txt`, and
 publishes a GitHub Release whose body is the matching section of `CHANGELOG.md`
 (no auto-generated PR dump). Project version comes from
 `project(... VERSION ...)` in `cpp/CMakeLists.txt` (injected as `APP_VERSION` /
-`CPACK_PACKAGE_VERSION`).
+`CPACK_PACKAGE_VERSION`). For a local candidate pass `-DKVA_VERSION=0.3.2~rc3`
+to CMake. The Arch recipe passes its own pkgver (e.g. `0.3.2rc3`).
 `clang-tidy` runs in CI as a blocking check ("Clang-Tidy changed C++ files") on
 changed `.cpp`/`.cc`/`.cxx` files under `cpp/src` and `cpp/tests`, with
 `WarningsAsErrors: "*"` configured in `.clang-tidy` at the repo root. When

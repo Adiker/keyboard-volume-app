@@ -59,6 +59,22 @@ TEST(VolumeController, CloseIsIdempotent)
     EXPECT_TRUE(audioThread->isFinished());
 }
 
+// Exercise delivery of the last queued event while the audio loop is starting.
+// Run with a TSan-instrumented Qt to also check dispatcher lifetime.
+TEST(VolumeController, RepeatedCloseWithPendingRefreshesJoinsAudioThread)
+{
+    for (int iteration = 0; iteration < 50; ++iteration)
+    {
+        VolumeController controller;
+        auto* audioThread = controller.findChild<QThread*>();
+        ASSERT_NE(audioThread, nullptr);
+        controller.listApps(true);
+        controller.listSinks(true);
+        controller.close();
+        ASSERT_TRUE(audioThread->isFinished());
+    }
+}
+
 TEST(VolumeController, ListSinksReturnsCacheWithoutBlocking)
 {
     VolumeController vc;

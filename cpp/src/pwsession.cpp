@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include <pipewire/client.h>
+#include <spa/utils/result.h>
 
 namespace pwdetail
 {
@@ -169,10 +170,18 @@ void PipeWireSession::onCoreDone(void* data, uint32_t id, int seq)
     }
 }
 
-void PipeWireSession::onCoreError(void* data, uint32_t id, int, int result, const char* message)
+void PipeWireSession::onCoreError(void* data, uint32_t id, int seq, int result, const char* message)
 {
     auto* self = static_cast<PipeWireSession*>(data);
-    if (id == PW_ID_CORE || result == -EPIPE || result == -ECONNRESET)
+    // A stream can vanish between bind and enum/destroy. PipeWire reports
+    // "unknown resource" on the core, but the connection and other proxies
+    // remain valid. A late destroy error must not fail the next node's write.
+    if (id == PW_ID_CORE && result == -ENOENT)
+    {
+        if (self->writeSeq && SPA_RESULT_ASYNC_SEQ(seq) == SPA_RESULT_ASYNC_SEQ(*self->writeSeq))
+            self->activeProxyError = true;
+    }
+    else if (id == PW_ID_CORE || result == -EPIPE || result == -ECONNRESET)
         self->coreError.store(true, std::memory_order_release);
     else if (id == self->activeProxyId)
         self->activeProxyError = true;

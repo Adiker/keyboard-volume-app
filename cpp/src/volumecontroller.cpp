@@ -2,6 +2,7 @@
 #include "paworker.h"
 
 #include <QDebug>
+#include <QSemaphore>
 #include <algorithm>
 #include <utility>
 
@@ -69,11 +70,22 @@ void VolumeController::close()
         disconnect(m_worker, nullptr, this, nullptr);
         m_worker->requestStop();
 
-        // The controller blocks in wait(), so quit must not be queued to it.
-        // QThread::quit is thread-safe. Cleanup still runs on the audio thread.
-        connect(m_worker, &PaWorker::cleanupFinished, m_paThread, &QThread::quit,
-                Qt::DirectConnection);
-        if (!QMetaObject::invokeMethod(m_worker, "cleanup", Qt::QueuedConnection))
+        // A busy event loop can consume cleanup before postEvent() has finished
+        // waking its dispatcher. Keep that dispatcher alive until posting returns.
+        QSemaphore posted;
+        // Use the worker context so cleanup can quit while the owner waits.
+        // cleanup() also emits during destruction. Consume the permit only once.
+        connect(
+            m_worker, &PaWorker::cleanupFinished, m_worker,
+            [thread = m_paThread, &posted]()
+            {
+                posted.acquire();
+                thread->quit();
+            },
+            Qt::SingleShotConnection);
+        const bool queued = QMetaObject::invokeMethod(m_worker, "cleanup", Qt::QueuedConnection);
+        posted.release();
+        if (!queued)
         {
             qWarning() << "[VolumeController] Cannot queue cleanup, stopping the event loop";
             m_paThread->quit(); // PaWorker's destructor also calls cleanup().

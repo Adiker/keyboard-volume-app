@@ -515,9 +515,12 @@ void PaWorker::restoreDuckingSnapshot(const QList<DuckingSnapshot>& restore,
         if (deadline.hasExpired()) break;
         if (snapshot.pipeWireNodeId)
         {
-            m_backend->pwSetVisibleChannelVolumesIfSerial(
-                *snapshot.pipeWireNodeId, snapshot.visibleChannelVolumes,
-                snapshot.pipeWireObjectSerial, snapshot.pipeWireGeneration);
+            if (!m_backend->pwSetVisibleChannelVolumesIfSerial(
+                    *snapshot.pipeWireNodeId, snapshot.visibleChannelVolumes,
+                    snapshot.pipeWireObjectSerial, snapshot.pipeWireGeneration))
+                qDebug() << "[PaWorker] Skipped ducking restore for PipeWire node"
+                         << *snapshot.pipeWireNodeId << "serial" << snapshot.pipeWireObjectSerial
+                         << "generation" << snapshot.pipeWireGeneration;
             continue;
         }
         if (snapshot.pulseInput)

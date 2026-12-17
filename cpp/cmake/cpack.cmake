@@ -2,7 +2,7 @@
 
 # General package settings
 set(CPACK_PACKAGE_NAME "keyboard-volume-app")
-set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_VERSION "${KVA_VERSION}")
 set(CPACK_PACKAGE_RELEASE "1")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Per-app volume control via keyboard with OSD overlay (Qt6)")
 set(CPACK_PACKAGE_VENDOR "Adiker")

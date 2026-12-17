@@ -1,0 +1,48 @@
+name: Fedora RPM
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  rpm:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      FEDORA_IMAGE: fedora:45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build native RPM
+        run: |
+          mkdir dist
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" "$FEDORA_IMAGE" bash -ec '
+            dnf -y --setopt=install_weak_deps=False install gcc-c++ cmake ninja-build \
+              qt6-qtbase-devel libevdev-devel pulseaudio-libs-devel pipewire-devel \
+              taglib-devel wayland-devel libxcb-devel rpm-build file systemd-devel
+            cmake -S /src/cpp -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+            cmake --build /build --parallel 3
+            cd /build
+            cpack -G RPM -D CPACK_RPM_PACKAGE_RELEASE=1.fc$(rpm -E %fedora)
+            cp *.rpm /out/
+          '
+      - name: Install and verify in a clean Fedora container
+        run: |
+          docker run --rm -v "$PWD/dist:/out:ro" "$FEDORA_IMAGE" bash -ec '
+            dnf -y --setopt=install_weak_deps=False install /out/*.rpm
+            rpm -V keyboard-volume-app
+            for file in /usr/bin/{keyboard-volume-app,kv-ctl} \
+                /usr/share/applications/keyboard-volume-app.desktop \
+                /usr/share/pixmaps/keyboard-volume-app.png \
+                /usr/lib/systemd/user/keyboard-volume-app.service; do
+              test -s "$file"
+            done
+            QT_QPA_PLATFORM=offscreen keyboard-volume-app --version
+            kv-ctl --help >/dev/null
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-rpm
+          path: dist/*.rpm
+          if-no-files-found: error

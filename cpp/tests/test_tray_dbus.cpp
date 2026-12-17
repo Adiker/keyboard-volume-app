@@ -5,12 +5,10 @@
 #include <QApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
 #include <QTest>
-#include <QEventLoop>
 #include <QFile>
 #include <QMenu>
 #include <QPointer>
@@ -77,12 +75,8 @@ class TrayDbusTest : public ::testing::Test
             QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Set"));
         message << QStringLiteral("org.keyboardvolumeapp.VolumeControl")
                 << QStringLiteral("ActiveApp") << QVariant::fromValue(QDBusVariant(name));
-        QDBusPendingCallWatcher watcher(client.asyncCall(message, 3000));
-        QEventLoop loop;
-        QObject::connect(&watcher, &QDBusPendingCallWatcher::finished, &loop, &QEventLoop::quit);
-        if (!watcher.isFinished()) loop.exec();
-        QDBusPendingReply<> reply = watcher;
-        return !reply.isError();
+        QDBusPendingReply<> reply = client.asyncCall(message, 3000);
+        return QTest::qWaitFor([&reply]() { return reply.isFinished(); }, 3000) && !reply.isError();
     }
 
     QAction* action(const QString& label)
