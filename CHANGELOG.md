@@ -8,6 +8,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 GitHub Release notes are generated from the matching section below (this file is
 the single source of truth).
 
+## [0.4.0] - 2026-12-22
+
+**Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
+[GitHub Release](https://github.com/Adiker/keyboard-volume-app/releases/tag/v0.4.0).
+Arch users who prefer rolling builds can keep using AUR
+`keyboard-volume-app-git`.
+
+### Added
+
+- **Wayland compositor window tracking:** added native IPC backends for
+  Hyprland, Niri, and Sway/i3 so auto-switching profiles by active window works
+  across Wayland compositors (#233).
+- **OSD anchor positioning and custom QSS theming:** added relative screen
+  anchor presets and user-customizable QSS stylesheet support for the OSD (#232).
+- **Active app cycling:** added next/previous active application hotkeys,
+  D-Bus methods, and `kv-ctl` commands (#231).
+- **D-Bus lifecycle signals:** emit device and application lifecycle signals on
+  `org.keyboardvolumeapp` (#230).
+- **Ducking fade ramps:** added configurable fade-in and fade-out volume ramps
+  for smooth ducking transitions (#229).
+- **Passive modifier keyboards:** track modifier keys passively from independent
+  keyboards without grabbing them, including state recovery after kernel sync
+  events (#228).
+- **Structured logging:** added `--log-level`, systemd journald integration, and
+  size-bounded rotating log files (#227).
+
+### Changed
+
+- Refactored `App`, `VolumeController` (`PaWorker` / `PaWatcherThread`), and
+  PipeWire utilities (`pwsession` / `pwclientfilter` / `pwnodecontrol`) into
+  modular components with expanded test coverage and enforced `clang-tidy`
+  checks in CI (#221, #222, #223, #224, #226).
+- Native Fedora RPM packages are now built and smoke-tested in CI, and release
+  workflows propagate the tagged version across Arch, DEB, and RPM assets
+  (#264, #267).
+
+### Fixed
+
+- Preserve PipeWire ducking snapshots across unrelated node/resource removals
+  and harden audio thread/dispatcher shutdown ordering (#264).
+- Join input device cleanup before destroying `InputHandler` on exit (#253).
+- Fixed edge-case regressions in tray menu updates, rotating log file handling,
+  evdev modifier tracking, D-Bus test synchronization, and locale-independent
+  PipeWire integration tests (#261, #264, #267).
+
+### Known limitations
+
+- KWin script allocation is not atomic; concurrent script loading can still
+  race the focus tracker's collision check (#206).
+- After an input device is disconnected and reconnected, restart the app; if
+  its `/dev/input/event*` path changed, select the device again.
+- On some Linux desktop setups, registering a keyboard can make a lock LED
+  disagree with the desktop's logical state. Toggling the affected lock key
+  twice can resynchronize it.
+- On Fedora, upgrading directly from the older `0.3.1` RPM built against
+  `libtag.so.1` may require reinstalling or updating to match the current TagLib
+  ABI.
+
+Full changes: https://github.com/Adiker/keyboard-volume-app/compare/v0.3.1...v0.4.0
+
 ## [0.3.1] - 2026-11-29
 
 **Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
