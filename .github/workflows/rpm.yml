@@ -2,6 +2,12 @@ name: Fedora RPM
 
 on:
   workflow_call:
+    inputs:
+      version:
+        description: "Optional version override (leading 'v' is stripped)"
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -15,13 +21,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build native RPM
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           mkdir dist
-          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" "$FEDORA_IMAGE" bash -ec '
+          docker run --rm -e INPUT_VERSION -v "$PWD:/src:ro" -v "$PWD/dist:/out" "$FEDORA_IMAGE" bash -ec '
             dnf -y --setopt=install_weak_deps=False install gcc-c++ cmake ninja-build \
               qt6-qtbase-devel libevdev-devel pulseaudio-libs-devel pipewire-devel \
               taglib-devel wayland-devel libxcb-devel rpm-build file systemd-devel
-            cmake -S /src/cpp -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+            VERSION="${INPUT_VERSION#v}"
+            cmake_args=(-S /src/cpp -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF)
+            if [[ -n "$VERSION" ]]; then
+              cmake_args+=(-DKVA_VERSION="$VERSION")
+            fi
+            cmake "${cmake_args[@]}"
             cmake --build /build --parallel 3
             cd /build
             cpack -G RPM -D CPACK_RPM_PACKAGE_RELEASE=1.fc$(rpm -E %fedora)

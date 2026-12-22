@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C.UTF-8
 
 # Manual integration regression for PipeWire + pipewire-pulse + WirePlumber.
 # It creates a completely separate runtime/config/state tree and a private
