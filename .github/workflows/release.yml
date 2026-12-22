@@ -12,6 +12,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/rpm.yml
+    with:
+      version: ${{ github.ref_name }}
 
   packages-deb:
     name: Build DEB packages
@@ -41,13 +43,15 @@ jobs:
             libwayland-dev
 
       - name: Configure
-        run: >
-          cmake
-          -S cpp
-          -B cpp/build-Release
-          -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=OFF
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cmake \
+            -S cpp \
+            -B cpp/build-Release \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKVA_VERSION="${VERSION}" \
+            -DBUILD_TESTING=OFF
 
       - name: Build
         run: cmake --build cpp/build-Release
