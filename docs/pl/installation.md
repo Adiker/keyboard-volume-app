@@ -51,7 +51,7 @@ i zainstaluj go menedżerem pakietów:
 
 ```bash
 sudo apt install ./keyboard-volume-app_0.4.0-1_amd64.deb
-sudo dnf install ./keyboard-volume-app-0.4.0-1.x86_64.rpm
+sudo dnf install ./keyboard-volume-app-0.4.0-1.fc45.x86_64.rpm
 ```
 
 Dokładna nazwa zawiera wersję projektu. Pakiety instalują binarkę, `kv-ctl`,
