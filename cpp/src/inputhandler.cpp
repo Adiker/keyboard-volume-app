@@ -1,4 +1,5 @@
 #include "inputhandler.h"
+#include "capturegrab.h"
 #include "evdevdevice.h"
 #include "inputpoll.h"
 
@@ -325,12 +326,13 @@ void KeyCaptureThread::run()
 
     for (const QString& path : candidates)
     {
+        if (!m_running) return;
         auto dev = std::make_unique<EvdevDevice>(path);
         if (!dev->isOpen()) continue;
-        if (dev->grab())
+        if (m_running && tryGrabForCapture(*dev))
             qDebug() << "[CaptureThread] Grabbed" << path;
         else
-            qDebug() << "[CaptureThread] Cannot grab" << path;
+            qDebug() << "[CaptureThread] Observing passively" << path;
         devices.push_back(std::move(dev));
     }
 
@@ -403,6 +405,9 @@ void KeyCaptureThread::run()
                     goto done;
                 }
             }
+            // A held key can delay this node without blocking other devices.
+            // Recheck after draining pending events, including any release.
+            if (rc == -EAGAIN && m_running && !e->isGrabbed()) tryGrabForCapture(*e);
             if (rc < 0 && rc != -EAGAIN && rc != -EINTR)
             {
                 epoll_ctl(epfd, EPOLL_CTL_DEL, e->fd(), nullptr);
@@ -1433,14 +1438,7 @@ void InputHandler::run()
                     continue;
                 // Never switch a held key/button between physical and virtual
                 // devices: its release must reach the device that sent the press.
-                std::array<unsigned long, (KEY_CNT + kLedBitsPerWord - 1) / kLedBitsPerWord> keys{};
-                if (ioctl(dev->fd(), EVIOCGKEY(sizeof(keys)), keys.data()) < 0) continue;
-                if (std::any_of(keys.begin(), keys.end(),
-                                [](unsigned long bits) { return bits != 0; }))
-                    continue;
-                // Retry after the next poll if events arrived after the drain.
-                // This avoids replaying a pre-grab backlog as duplicate input.
-                if (libevdev_has_event_pending(dev->dev()) != 0) continue;
+                if (!dev->readyForGrab()) continue;
                 mirrorReadyAfter.remove(dev.get());
                 if (!dev->grab())
                 {

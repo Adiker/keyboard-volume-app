@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -168,6 +169,18 @@ int EvdevDevice::fd() const
 libevdev* EvdevDevice::dev() const
 {
     return m_dev;
+}
+
+bool EvdevDevice::readyForGrab() const
+{
+    // libevdev's cached state may predate a press during device enumeration.
+    constexpr int bitsPerWord = sizeof(unsigned long) * 8;
+    std::array<unsigned long, (KEY_CNT + bitsPerWord - 1) / bitsPerWord> keys{};
+    if (!m_dev || ioctl(m_fd, EVIOCGKEY(sizeof(keys)), keys.data()) < 0) return false;
+    if (std::any_of(keys.begin(), keys.end(), [](unsigned long bits) { return bits != 0; }))
+        return false;
+    // Include events buffered by libevdev as well as the kernel queue.
+    return libevdev_has_event_pending(m_dev) == 0;
 }
 
 bool EvdevDevice::grab()

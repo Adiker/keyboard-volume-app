@@ -59,6 +59,10 @@ see those exact events while the app is running. To replace an active binding,
 right-click its field in Settings → Profiles, choose **Unassign**, save, reopen
 the profile and capture the new key or wheel direction.
 
+If a key is already down when the capture dialog opens, release it before
+pressing the shortcut. The desktop can still receive input from that device
+until all keys and buttons are up.
+
 ## OSD
 
 The OSD is a frameless, always-on-top overlay showing the app name, volume bar
