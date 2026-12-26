@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(keyboard-volume-app VERSION 0.4.0 LANGUAGES C CXX)
+project(keyboard-volume-app VERSION 0.4.1 LANGUAGES C CXX)
 if(NOT DEFINED KVA_VERSION OR KVA_VERSION STREQUAL "")
     set(KVA_VERSION "${PROJECT_VERSION}")
 endif()

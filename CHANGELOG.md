@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 GitHub Release notes are generated from the matching section below (this file is
 the single source of truth).
 
+## [0.4.1] - 2026-12-26
+
+**Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
+[GitHub Release](https://github.com/Adiker/keyboard-volume-app/releases/tag/v0.4.1).
+Arch users who prefer rolling builds can keep using AUR
+`keyboard-volume-app-git`.
+
+### Fixed
+
+- When assigning a shortcut, the capture dialog now waits for held keys and
+  buttons to be released before taking exclusive access to that device.
+  This helps prevent a key such as Numpad0 from getting stuck and repeatedly
+  triggering shortcuts in other applications ([#272](https://github.com/Adiker/keyboard-volume-app/pull/272)).
+- Corrected the Fedora RPM filename in the English and Polish installation guides.
+
+Full changes: https://github.com/Adiker/keyboard-volume-app/compare/v0.4.0...v0.4.1
+
 ## [0.4.0] - 2026-12-22
 
 **Install:** download `.deb`, `.rpm`, or Arch `.pkg.tar.zst` from the
