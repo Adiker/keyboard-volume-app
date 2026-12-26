@@ -61,6 +61,10 @@ skrót, kliknij prawym przyciskiem jego pole w Ustawienia → Profile, wybierz
 **Wyczyść**, zapisz, otwórz profil ponownie i przechwyć nowy klawisz lub kierunek
 kółka.
 
+Jeśli podczas otwierania okna przypisywania skrótu trzymasz klawisz, puść go
+przed naciśnięciem skrótu. Dopóki nie zwolnisz wszystkich klawiszy i
+przycisków tego urządzenia, pulpit może nadal odbierać z niego zdarzenia.
+
 ## OSD
 
 OSD jest bezramkową nakładką zawsze na wierzchu z nazwą aplikacji, paskiem i

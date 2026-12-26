@@ -32,6 +32,7 @@ class EvdevDevice
     int fd() const;
     libevdev* dev() const;
 
+    bool readyForGrab() const;
     bool grab();
     void ungrab();
     bool isGrabbed() const;

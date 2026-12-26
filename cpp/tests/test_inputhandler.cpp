@@ -981,3 +981,42 @@ TEST(CaptureGrab, DesktopReceivesReleaseOfKeyPressedBeforeCapture)
     keyboard.key(KEY_KP0, true);
     EXPECT_FALSE(keyboard.desktop.contains(KEY_KP0));
 }
+
+TEST(CaptureGrab, PressBetweenStateCheckAndGrabRollsBackBeforeRelease)
+{
+    CaptureKeyboard keyboard;
+    keyboard.pressDuringGrab = true;
+    EXPECT_FALSE(tryGrabForCapture(keyboard));
+    ASSERT_TRUE(keyboard.desktop.contains(KEY_KP0));
+    keyboard.key(KEY_KP0, false);
+    EXPECT_TRUE(keyboard.desktop.isEmpty());
+}
+
+TEST(CaptureGrab, WaitsForEveryHeldKeyAndOnlyOnTheAffectedDevice)
+{
+    CaptureKeyboard keyboard;
+    CaptureKeyboard other;
+    keyboard.key(KEY_LEFTSHIFT, true);
+    keyboard.key(KEY_KP0, true);
+    EXPECT_FALSE(tryGrabForCapture(keyboard));
+    EXPECT_TRUE(tryGrabForCapture(other));
+    keyboard.key(KEY_KP0, false);
+    EXPECT_FALSE(tryGrabForCapture(keyboard));
+    keyboard.key(KEY_LEFTSHIFT, false);
+    EXPECT_TRUE(keyboard.desktop.isEmpty());
+    EXPECT_TRUE(tryGrabForCapture(keyboard));
+}
+
+TEST(CaptureGrab, PendingEventsOrUnknownStateKeepDevicePassive)
+{
+    CaptureKeyboard keyboard;
+    keyboard.pending = true;
+    EXPECT_FALSE(tryGrabForCapture(keyboard));
+    EXPECT_FALSE(keyboard.exclusive);
+    keyboard.pending = false;
+    keyboard.readable = false;
+    EXPECT_FALSE(tryGrabForCapture(keyboard));
+    EXPECT_FALSE(keyboard.exclusive);
+    keyboard.readable = true;
+    EXPECT_TRUE(tryGrabForCapture(keyboard));
+}
