@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstring>
 
+#include "capturegrab.h"
 #include "evdevdevice.h"
 #include "inputpoll.h"
 
@@ -920,4 +921,63 @@ TEST(ResolveProfileHotkey, NextAndPrevAppHotkeysMatch)
     const auto prevMatch = resolveProfileHotkey(KEY_PAGEUP, {}, {p});
     EXPECT_EQ(prevMatch.profileId, QStringLiteral("default"));
     EXPECT_EQ(prevMatch.action, ProfileHotkeyAction::PrevApp);
+}
+
+namespace
+{
+// Two evdev clients on one node. An exclusive grab redirects future events
+// without transferring the state already delivered to the desktop.
+struct CaptureKeyboard
+{
+    QSet<int> physical;
+    QSet<int> desktop;
+    bool exclusive = false;
+    bool pending = false;
+    bool readable = true;
+    bool pressDuringGrab = false;
+
+    void key(int code, bool down)
+    {
+        if (down)
+            physical.insert(code);
+        else
+            physical.remove(code);
+        if (exclusive) return;
+        if (down)
+            desktop.insert(code);
+        else
+            desktop.remove(code);
+    }
+
+    bool readyForGrab() const
+    {
+        return readable && physical.isEmpty() && !pending;
+    }
+    bool grab()
+    {
+        if (pressDuringGrab) key(KEY_KP0, true);
+        exclusive = true;
+        return true;
+    }
+    void ungrab()
+    {
+        exclusive = false;
+    }
+};
+} // namespace
+
+TEST(CaptureGrab, DesktopReceivesReleaseOfKeyPressedBeforeCapture)
+{
+    CaptureKeyboard keyboard;
+    keyboard.key(KEY_KP0, true);
+    ASSERT_TRUE(keyboard.desktop.contains(KEY_KP0));
+
+    // The dialog opens after the desktop saw the press, before the release.
+    tryGrabForCapture(keyboard);
+    keyboard.key(KEY_KP0, false);
+    EXPECT_FALSE(keyboard.desktop.contains(KEY_KP0)) << "desktop lost KEY_KP0 release";
+
+    ASSERT_TRUE(tryGrabForCapture(keyboard));
+    keyboard.key(KEY_KP0, true);
+    EXPECT_FALSE(keyboard.desktop.contains(KEY_KP0));
 }

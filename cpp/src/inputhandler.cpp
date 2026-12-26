@@ -1,4 +1,5 @@
 #include "inputhandler.h"
+#include "capturegrab.h"
 #include "evdevdevice.h"
 #include "inputpoll.h"
 
@@ -327,7 +328,7 @@ void KeyCaptureThread::run()
     {
         auto dev = std::make_unique<EvdevDevice>(path);
         if (!dev->isOpen()) continue;
-        if (dev->grab())
+        if (tryGrabForCapture(*dev))
             qDebug() << "[CaptureThread] Grabbed" << path;
         else
             qDebug() << "[CaptureThread] Cannot grab" << path;
